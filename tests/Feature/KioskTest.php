@@ -186,3 +186,21 @@ test('finalising payroll deletes that period’s photos and nothing else', funct
 test('payroll cannot be finalised before the period is over', function () {
     $this->actingAs(User::factory()->create())->post(route('pay.finalise'), ['period' => 'month', 'date' => '2026-12-01'])->assertSessionHasErrors('finalise');
 });
+
+test('photos are deleted after 90 days even if payroll is never finalised', function () {
+    $sam = makeStaff();
+    $pin = givePin($sam);
+    kiosk($pin, 'clock_in', ['without_shift' => '1'])->assertOk();
+    $this->travel(1)->days();
+    kiosk($pin, 'clock_out')->assertOk();
+
+    $this->travelTo('2027-03-29 09:00');
+    $this->artisan('photos:delete-old');
+    expect(AttendancePhoto::query()->count())->toBe(2);
+
+    $this->travel(12)->hours();
+    $this->artisan('photos:delete-old');
+    expect(AttendancePhoto::query()->pluck('action')->map->value->all())->toBe(['clock_out'])
+        ->and(Storage::disk('local')->allFiles())->toHaveCount(1)
+        ->and(AttendanceRecord::sole()->clocked_out_at)->not->toBeNull();
+});

@@ -81,7 +81,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - The PIN alone says who someone is. It is sent with every request. Ten wrong PINs lock that tablet for five minutes.
 - The clocking rules are the same as in the app, using the tablet's location as the person's position.
 - Every clock-in, clock-out and break needs a photo. Checking a PIN without doing anything saves none.
-- Photos are private files that only the owner can open, on the record. Finalising payroll deletes them. They are never in backups.
+- Photos are private files that only the owner can open, on the record. Finalising payroll deletes them. `photos:delete-old` runs every day and deletes any older than 90 days, finalised or not. They are never in backups.
 
 ## Notifications
 

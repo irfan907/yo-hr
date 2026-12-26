@@ -11,6 +11,7 @@ use function Laravel\Prompts\password;
 use function Laravel\Prompts\text;
 
 Schedule::command('reminders:send')->everyMinute()->withoutOverlapping(10);
+Schedule::command('photos:delete-old')->dailyAt('03:00');
 Schedule::command('backup:create')->dailyAt('03:30');
 
 Artisan::command('owner:create', function () {

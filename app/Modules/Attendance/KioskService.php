@@ -9,6 +9,7 @@ use App\Models\Location;
 use App\Models\Staff;
 use App\Modules\Staff\StaffLoginService;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
@@ -25,6 +26,8 @@ class KioskService
     private const WRONG_PINS_ALLOWED = 10;
 
     private const LOCKED_SECONDS = 300;
+
+    private const KEEP_PHOTOS_DAYS = 90;
 
     public function __construct(private ClockService $clockService, private StaffLoginService $loginService) {}
 
@@ -106,10 +109,24 @@ class KioskService
      */
     public function deletePhotos(CarbonImmutable $from, CarbonImmutable $to): int
     {
-        $photos = AttendancePhoto::query()
+        return $this->deleteEach(AttendancePhoto::query()
             ->whereRelation('attendanceRecord', fn ($query) => $query->whereDate('day', '>=', $from)->whereDate('day', '<=', $to))
-            ->get();
+            ->get());
+    }
 
+    /**
+     * For photos whose payroll was never finalised.
+     */
+    public function deleteOldPhotos(): int
+    {
+        return $this->deleteEach(AttendancePhoto::query()->where('taken_at', '<', now()->subDays(self::KEEP_PHOTOS_DAYS)->utc())->get());
+    }
+
+    /**
+     * @param  Collection<int, AttendancePhoto>  $photos
+     */
+    private function deleteEach(Collection $photos): int
+    {
         foreach ($photos as $photo) {
             $disk = Storage::disk(AttendancePhoto::DISK);
             $disk->delete($photo->path);
