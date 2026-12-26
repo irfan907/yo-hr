@@ -39,6 +39,23 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Absent: a published shift finished with no clock-in. It has no record, only a row in the list.
 - Seconds are ignored everywhere.
 
+### Statuses
+
+- Open: working or on a break. Incomplete: a time is missing. Ready to approve: both times are present.
+- Approved: locked and counted. The owner reopens it with a reason. Rejected: kept, never counted.
+
+### Corrections and approval
+
+- Every correction, added record and reopening needs a reason. The change log keeps the old and new values, in UTC.
+- A record can be approved when it is finished, every break has an end, any early start is answered and any location request is answered.
+- Records with an open flag can't be approved from the list. The owner opens them and approves them there.
+- Changing the clock-in asks the early start question again.
+- A record can't overlap another one for the same person, or be in the future.
+
+### My hours
+
+- One week of the person's own records, with counted hours, early start answers and corrections. No pay.
+
 ### Requests
 
 - Staff report a forgotten clock-in or clock-out, a wrong break or something else, with the day, the correct time and a message.
@@ -62,11 +79,13 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - ClockAppController.php: Home, clock in and clock out for the app
 - ClockService.php: the rules for the app
 - AttendanceController.php: the owner's Today and Attendance screens
-- AttendanceService.php: flags, statuses, Today and the list
+- AttendanceService.php: everything shown, including flags, statuses, Today, the list and My hours
+- RecordsController.php, RecordService.php: correcting, approving, reopening and adding records
+- HoursAppController.php: My hours in the app
 - app/Enums: AttendanceFlag, RecordStatus
 - Models: AttendanceRecord, AttendanceBreak, StaffRequest
-- Pages: resources/js/pages/attendance (today, index)
-- Tests: tests/Feature/ClockTest.php (app), tests/Feature/AttendanceTest.php (owner), tests/Feature/RequestTest.php
+- Pages: resources/js/pages/attendance (today, index, record, create)
+- Tests: tests/Feature/ClockTest.php (app), tests/Feature/AttendanceTest.php (owner), tests/Feature/RequestTest.php, tests/Feature/RecordTest.php
 - RequestAppController.php, RequestsController.php, RequestService.php: staff requests and the owner's answers
 
 ## App routes
@@ -75,6 +94,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - `POST /api/clock-in`: `latitude`, `longitude`, `accuracy`, `without_shift`
 - `POST /api/clock-out`: `latitude`, `longitude`, `accuracy`
 - `POST /api/break/start` and `POST /api/break/end`: no input
+- `GET /api/hours`: `week` (any day in it, or empty for this week)
 - `GET /api/requests`, `POST /api/requests`: `type`, `day`, `time`, `message`
 - `POST /api/requests/location`: `action` (`clock-in` or `clock-out`), the position if known, `without_shift`, `location_id`, `message`
 - A refusal is a 422 whose error key says why: `too_early`, `too_far`, `inaccurate`, `no_shift` or `location_id` (choose a location).
@@ -86,6 +106,8 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 
 ## Decisions
 
+- Four services because there are four jobs: ClockService (the app's clock), RequestService, RecordService (owner changes) and AttendanceService (reading).
+- An early start of even one minute needs an answer, because the plan says every early start does.
 - Changing the late or missed clock-out setting also changes the flags on older records.
 - Without a shift there is no planned finish, so an unscheduled record must be clocked out before starting a shift.
 - `is_open` is true or empty, never false, so the unique index allows one open record per person.

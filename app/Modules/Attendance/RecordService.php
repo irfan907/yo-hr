@@ -1,0 +1,262 @@
+<?php
+
+namespace App\Modules\Attendance;
+
+use App\Models\AttendanceBreak;
+use App\Models\AttendanceRecord;
+use App\Models\ChangeLog;
+use App\Models\Shift;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * The owner's changes to records. Every change is saved in the change log.
+ */
+class RecordService
+{
+    public function __construct(private AttendanceService $attendanceService) {}
+
+    /**
+     * The owner's correction of a whole record, breaks included.
+     *
+     * @param  array{clocked_in: string, clocked_out: string|null, breaks: list<array{start: string, end: string}>, reason: string}  $times  local times
+     */
+    public function correct(AttendanceRecord $record, array $times): void
+    {
+        DB::transaction(function () use ($record, $times) {
+            $this->setTimes(
+                $record,
+                $this->keepIfSameMinute($times['clocked_in'], $record->clocked_in_at),
+                $times['clocked_out'] ? $this->keepIfSameMinute($times['clocked_out'], $record->clocked_out_at) : null,
+            );
+            [$oldBreaks, $newBreaks] = $this->replaceBreaks($record, $times['breaks']);
+
+            if (! $record->isDirty() && $oldBreaks === $newBreaks) {
+                throw ValidationException::withMessages(['clocked_in' => 'Nothing has changed.']);
+            }
+
+            $this->saveWithLog($record, 'record corrected', $times['reason'], $oldBreaks === $newBreaks ? null : [$oldBreaks, $newBreaks]);
+        });
+    }
+
+    /**
+     * Change a clock-in or clock-out. The old times stay in the change log.
+     */
+    public function correctTimes(AttendanceRecord $record, CarbonImmutable $clockedIn, ?CarbonImmutable $clockedOut, string $reason): void
+    {
+        $this->setTimes($record, $clockedIn, $clockedOut);
+        $this->saveWithLog($record, 'record corrected', $reason);
+    }
+
+    /**
+     * Add a record nobody clocked.
+     *
+     * @param  array{staff_id: int, location_id: int, shift_id: int|null}  $who
+     * @param  array{clocked_in: string, clocked_out: string|null, breaks: list<array{start: string, end: string}>, reason: string}  $times  local times
+     */
+    public function add(array $who, array $times): AttendanceRecord
+    {
+        $shift = $who['shift_id'] ? Shift::query()->whereKey($who['shift_id'])->firstOrFail() : null;
+
+        if ($shift?->attendanceRecord()->exists()) {
+            throw ValidationException::withMessages(['clocked_in' => 'This shift already has a record.']);
+        }
+
+        return DB::transaction(function () use ($who, $times, $shift) {
+            $clockedIn = CarbonImmutable::parse($times['clocked_in']);
+            $record = new AttendanceRecord([...$who, 'day' => $shift->day ?? $clockedIn->startOfDay()]);
+            $this->setTimes($record, $clockedIn, $times['clocked_out'] ? CarbonImmutable::parse($times['clocked_out']) : null);
+            $record->save();
+            [, $breaks] = $this->replaceBreaks($record, $times['breaks']);
+            ChangeLog::record($record, 'record added', null, [
+                ...array_intersect_key($record->getAttributes(), array_flip(['clocked_in_at', 'clocked_out_at'])),
+                'breaks' => $breaks,
+            ], $times['reason']);
+
+            return $record;
+        });
+    }
+
+    /**
+     * The owner says whether the time before the planned start counts.
+     */
+    public function answerEarlyStart(AttendanceRecord $record, bool $counts): void
+    {
+        $this->refuseIfLocked($record);
+        $record->fill(['counts_early_start' => $counts]);
+        $this->saveWithLog($record, 'early start answered', null);
+    }
+
+    public function approve(AttendanceRecord $record): void
+    {
+        if ($problem = $this->attendanceService->approvalProblem($record)) {
+            throw ValidationException::withMessages(['approve' => $problem]);
+        }
+
+        $record->fill(['approved_at' => now()]);
+        $this->saveWithLog($record, 'record approved', null);
+    }
+
+    public function reopen(AttendanceRecord $record, string $reason): void
+    {
+        if (! $record->approved_at) {
+            throw ValidationException::withMessages(['reason' => 'This record isn’t approved.']);
+        }
+
+        $old = ['approved_at' => $record->getRawOriginal('approved_at')];
+        $record->update(['approved_at' => null]);
+        ChangeLog::record($record, 'record reopened', $old, ['approved_at' => null], $reason);
+    }
+
+    /**
+     * Accept a time sent after a failed location check, exactly as it was recorded.
+     */
+    public function confirmTime(AttendanceRecord $record, bool $isClockIn): void
+    {
+        $this->refuseIfLocked($record);
+        $record->fill([$isClockIn ? 'is_clock_in_provisional' : 'is_clock_out_provisional' => false]);
+        $this->saveWithLog($record, 'time accepted', null);
+    }
+
+    /**
+     * The clock-out didn't happen as sent, so the owner has to add the real one.
+     */
+    public function rejectClockOut(AttendanceRecord $record, ?string $reason): void
+    {
+        $this->refuseIfLocked($record);
+        $record->fill(['clocked_out_at' => null, 'is_clock_out_provisional' => false]);
+        $this->saveWithLog($record, 'clock-out rejected', $reason);
+    }
+
+    /**
+     * The person wasn't at work. The record is kept but never counts, and the shift is free again.
+     */
+    public function rejectRecord(AttendanceRecord $record, ?string $reason): void
+    {
+        $this->refuseIfLocked($record);
+        $record->breaks()->update(['is_open' => null]);
+        $record->fill(['rejected_at' => now(), 'is_open' => null, 'shift_id' => null]);
+        $this->saveWithLog($record, 'record rejected', $reason);
+    }
+
+    /**
+     * Checks the times and puts them on the record without saving.
+     */
+    private function setTimes(AttendanceRecord $record, CarbonImmutable $clockedIn, ?CarbonImmutable $clockedOut): void
+    {
+        $this->refuseIfLocked($record);
+
+        $problem = match (true) {
+            $clockedIn->isFuture() || $clockedOut?->isFuture() => 'The time can’t be in the future.',
+            $clockedOut?->lte($clockedIn) => 'The clock-out must be after the clock-in.',
+            $clockedOut === null && $record->clocked_out_at !== null => 'Enter the clock-out.',
+            $this->overlapsAnother($record, $clockedIn, $clockedOut) => 'These times overlap another record for this person.',
+            default => null,
+        };
+
+        if ($problem) {
+            // "time" is the field when a request is answered.
+            throw ValidationException::withMessages(['clocked_in' => $problem, 'time' => $problem]);
+        }
+
+        $record->fill(['clocked_in_at' => $clockedIn, 'clocked_out_at' => $clockedOut]);
+
+        // The owner has now set these times, so nothing about them is waiting any more.
+        if ($record->isDirty('clocked_in_at')) {
+            $record->fill(['is_clock_in_provisional' => false, 'counts_early_start' => null]);
+        }
+
+        if ($record->isDirty('clocked_out_at')) {
+            $record->fill(['is_clock_out_provisional' => false, 'is_open' => null]);
+            // A break left running keeps its missing end, for the owner to add.
+            $record->breaks()->update(['is_open' => null]);
+        }
+    }
+
+    private function overlapsAnother(AttendanceRecord $record, CarbonImmutable $clockedIn, ?CarbonImmutable $clockedOut): bool
+    {
+        return AttendanceRecord::query()
+            ->where('staff_id', $record->staff_id)
+            ->when($record->exists, fn (Builder $query) => $query->whereKeyNot($record->id))
+            ->whereNull('rejected_at')
+            ->where('clocked_in_at', '<', ($clockedOut ?? $clockedIn->addMinute())->utc())
+            ->where('clocked_out_at', '>', $clockedIn->utc())
+            ->exists();
+    }
+
+    /**
+     * The form shows whole minutes, so keep the recorded seconds when a time wasn't changed.
+     * This also keeps the right one of the two 1:30ams when the clocks go back.
+     */
+    private function keepIfSameMinute(string $localTime, ?CarbonImmutable $recorded): CarbonImmutable
+    {
+        return $recorded?->format('Y-m-d\TH:i') === $localTime ? $recorded : CarbonImmutable::parse($localTime);
+    }
+
+    /**
+     * @param  list<array{start: string, end: string}>  $breaks  local times
+     * @return array{list<array{string, string|null}>, list<array{string, string|null}>} the old and new breaks in UTC
+     */
+    private function replaceBreaks(AttendanceRecord $record, array $breaks): array
+    {
+        $describe = fn (AttendanceBreak $break) => [$break->started_at->utc()->toDateTimeString(), $break->ended_at?->utc()->toDateTimeString()];
+        $current = $record->breaks()->get();
+        $old = array_values($current->map($describe)->all());
+        $previousEnd = $record->clocked_in_at->startOfMinute();
+        $limit = $record->clocked_out_at ?? now();
+        usort($breaks, fn (array $a, array $b) => $a['start'] <=> $b['start']);
+        $new = [];
+
+        foreach ($breaks as $position => $break) {
+            $before = $current->get($position);
+            $start = $this->keepIfSameMinute($break['start'], $before?->started_at);
+            $end = $this->keepIfSameMinute($break['end'], $before?->ended_at);
+
+            if ($end->lte($start) || $start->startOfMinute()->lt($previousEnd) || $end->startOfMinute()->gt($limit)) {
+                throw ValidationException::withMessages(['breaks' => 'Each break must be inside the clock-in and clock-out, and breaks can’t overlap.']);
+            }
+
+            $previousEnd = $end->startOfMinute();
+            $new[] = new AttendanceBreak(['started_at' => $start, 'ended_at' => $end]);
+        }
+
+        $newDescriptions = array_map($describe, $new);
+
+        if ($newDescriptions !== $old) {
+            $record->breaks()->delete();
+            $record->breaks()->saveMany($new);
+            $record->unsetRelation('breaks');
+        }
+
+        return [$old, $newDescriptions];
+    }
+
+    private function refuseIfLocked(AttendanceRecord $record): void
+    {
+        if ($record->approved_at || $record->rejected_at) {
+            $problem = $record->approved_at ? 'This record is approved. Reopen it first.' : 'This record was rejected. Add a new one instead.';
+
+            throw ValidationException::withMessages(['clocked_in' => $problem, 'time' => $problem, 'request' => $problem]);
+        }
+    }
+
+    /**
+     * @param  array{list<mixed>, list<mixed>}|null  $breaks  the old and new breaks, if they changed
+     */
+    private function saveWithLog(AttendanceRecord $record, string $action, ?string $reason, ?array $breaks = null): void
+    {
+        $changed = array_flip(array_keys($record->getDirty()));
+        $old = array_intersect_key($record->getRawOriginal(), $changed);
+        $record->save();
+        $new = array_intersect_key($record->getAttributes(), $changed);
+
+        if ($breaks) {
+            [$old['breaks'], $new['breaks']] = $breaks;
+        }
+
+        // Times in the log are in UTC, as in the database.
+        ChangeLog::record($record, $action, $old, $new, $reason);
+    }
+}

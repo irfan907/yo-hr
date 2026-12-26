@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Attendance\AttendanceController;
+use App\Modules\Attendance\RecordsController;
 use App\Modules\Attendance\RequestsController;
 use App\Modules\Business\BusinessSettingsController;
 use App\Modules\Business\LocationsController;
@@ -59,6 +60,14 @@ Route::middleware('auth')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::get('/', [AttendanceController::class, 'today'])->name('home');
     Route::get('attendance', [AttendanceController::class, 'index'])->name('attendance.index');
+    Route::put('attendance/approve', [RecordsController::class, 'approveMany'])->name('records.approve-many');
+    Route::put('attendance/early-starts', [RecordsController::class, 'answerEarlyStarts'])->name('records.early-starts');
+    Route::get('attendance/create', [RecordsController::class, 'create'])->name('records.create');
+    Route::post('attendance', [RecordsController::class, 'store'])->name('records.store');
+    Route::get('attendance/{record}', [RecordsController::class, 'show'])->name('records.show');
+    Route::put('attendance/{record}', [RecordsController::class, 'update'])->name('records.update');
+    Route::put('attendance/{record}/approve', [RecordsController::class, 'approve'])->name('records.approve');
+    Route::put('attendance/{record}/reopen', [RecordsController::class, 'reopen'])->name('records.reopen');
     Route::put('requests/{staffRequest}', [RequestsController::class, 'update'])->name('requests.update');
 });
 

@@ -37,7 +37,7 @@ test('a forgotten clock-out can be accepted', function () {
     answerRequest('accept', '17:05', 'Thanks')->assertSessionHasNoErrors();
     expect($record->refresh()->clocked_out_at->format('Y-m-d H:i'))->toBe('2026-12-29 17:05')
         ->and($record->is_open)->toBeNull()
-        ->and(ChangeLog::query()->firstWhere('action', 'attendance.corrected')->reason)->toBe('Thanks');
+        ->and(ChangeLog::query()->firstWhere('action', 'record corrected')->reason)->toBe('Thanks');
     $this->actingAs($this->sam, 'staff')->getJson('/api/requests')->assertJsonPath('requests.0.status.value', 'accepted')->assertJsonPath('requests.0.owner_note', 'Thanks');
 
     answerRequest('reject')->assertSessionHasErrors('request');

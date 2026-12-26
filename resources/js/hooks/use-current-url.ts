@@ -44,7 +44,10 @@ export function useCurrentUrl(): UseCurrentUrlReturn {
         const urlString = toUrl(urlToCheck);
 
         const comparePath = (path: string): boolean =>
-            startsWith ? urlToCompare.startsWith(path) : path === urlToCompare;
+            // Every address starts with "/", so Today must match exactly.
+            startsWith && path !== '/'
+                ? urlToCompare.startsWith(path)
+                : path === urlToCompare;
 
         if (!urlString.startsWith('http')) {
             return comparePath(urlString);

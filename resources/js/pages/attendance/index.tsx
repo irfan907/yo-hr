@@ -1,8 +1,11 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useState } from 'react';
+import RecordsController from '@/actions/App/Modules/Attendance/RecordsController';
 import Heading from '@/components/heading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
     Select,
     SelectContent,
@@ -17,6 +20,7 @@ import {
     formatTimes,
 } from '@/lib/format';
 import { index } from '@/routes/attendance';
+import { create, show as showRecord } from '@/routes/records';
 
 type Label = { value: string; label: string };
 
@@ -39,6 +43,11 @@ export type AttendanceRow = {
     is_on_break: boolean;
     break_minutes: number;
     breaks: { start: string; end: string | null }[];
+    counted_minutes: number | null;
+    early_minutes: number;
+    /** The owner's answer to an early start, or null until answered. */
+    counts_early_start: boolean | null;
+    can_approve: boolean;
     flags: Label[];
     status: Label | null;
 };
@@ -91,6 +100,23 @@ export default function Attendance({
     locations,
     records,
 }: Props) {
+    const [selected, setSelected] = useState<number[]>([]);
+    const selectable = records.filter(
+        ({ id, status }) =>
+            id !== null &&
+            status?.value !== 'approved' &&
+            status?.value !== 'rejected',
+    );
+    const chosen = selectable.filter(({ id }) => selected.includes(id ?? 0));
+    const earlyStarts = chosen.filter(({ early_minutes }) => early_minutes > 0);
+
+    const act = (url: string, rows: AttendanceRow[], data = {}) =>
+        router.put(
+            url,
+            { ids: rows.map(({ id }) => id), ...data },
+            { preserveScroll: true, onSuccess: () => setSelected([]) },
+        );
+
     const current = { period: period.type, date: period.from, ...filters };
     const urlFor = (changes: Record<string, string | null>) =>
         index({
@@ -109,10 +135,15 @@ export default function Attendance({
             <Head title="Attendance" />
 
             <div className="px-4 py-6">
-                <Heading
-                    title="Attendance"
-                    description="Planned times beside what really happened"
-                />
+                <div className="flex flex-wrap items-start justify-between gap-x-4">
+                    <Heading
+                        title="Attendance"
+                        description="Planned times beside what really happened"
+                    />
+                    <Button variant="outline" asChild>
+                        <Link href={create()}>Add a missing record</Link>
+                    </Button>
+                </div>
 
                 <div className="mb-4 flex flex-wrap items-center gap-2">
                     <Button variant="outline" size="icon" asChild>
@@ -184,11 +215,67 @@ export default function Attendance({
                             options={[
                                 ['all', 'All records'],
                                 ['flagged', 'Flagged'],
+                                ['not_approved', 'Not approved'],
                             ]}
                             onChange={(show) => change({ show })}
                         />
                     </div>
                 </div>
+
+                {chosen.length > 0 && (
+                    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted px-4 py-2 text-sm">
+                        <span className="mr-2 font-medium">
+                            {chosen.length} selected
+                        </span>
+                        <Button
+                            size="sm"
+                            disabled={!chosen.some((row) => row.can_approve)}
+                            onClick={() =>
+                                act(RecordsController.approveMany().url, chosen)
+                            }
+                        >
+                            Approve
+                        </Button>
+                        {earlyStarts.length > 0 && (
+                            <>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                        act(
+                                            RecordsController.answerEarlyStarts()
+                                                .url,
+                                            earlyStarts,
+                                            { counts: true },
+                                        )
+                                    }
+                                >
+                                    Count early start
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                        act(
+                                            RecordsController.answerEarlyStarts()
+                                                .url,
+                                            earlyStarts,
+                                            { counts: false },
+                                        )
+                                    }
+                                >
+                                    Don’t count early start
+                                </Button>
+                            </>
+                        )}
+                        {chosen.some((row) => !row.can_approve) && (
+                            <span className="text-muted-foreground">
+                                Flagged or unfinished records must be opened
+                                before approving.
+                            </span>
+                        )}
+                    </div>
+                )}
 
                 {records.length === 0 ? (
                     <p className="rounded-lg border border-dashed p-8 text-center font-medium">
@@ -203,11 +290,33 @@ export default function Attendance({
                         <table className="w-full min-w-[56rem] text-sm">
                             <thead>
                                 <tr className="border-b text-left [&>th]:p-3 [&>th]:font-medium">
+                                    <th scope="col" className="w-10">
+                                        <Checkbox
+                                            aria-label="Select all"
+                                            disabled={selectable.length === 0}
+                                            checked={
+                                                selectable.length > 0 &&
+                                                chosen.length ===
+                                                    selectable.length
+                                            }
+                                            onCheckedChange={(checked) =>
+                                                setSelected(
+                                                    checked
+                                                        ? selectable.map(
+                                                              ({ id }) =>
+                                                                  id ?? 0,
+                                                          )
+                                                        : [],
+                                                )
+                                            }
+                                        />
+                                    </th>
                                     <th scope="col">Day</th>
                                     <th scope="col">Person</th>
                                     <th scope="col">Planned</th>
                                     <th scope="col">Actual</th>
                                     <th scope="col">Breaks</th>
+                                    <th scope="col">Counted</th>
                                     <th scope="col">Flags</th>
                                     <th scope="col">Status</th>
                                 </tr>
@@ -222,13 +331,51 @@ export default function Attendance({
                                         }
                                         className="border-b align-top last:border-b-0 [&>td]:p-3"
                                     >
+                                        <td>
+                                            {selectable.includes(record) && (
+                                                <Checkbox
+                                                    aria-label={`Select ${record.staff}, ${formatShortDay(record.day)}`}
+                                                    checked={selected.includes(
+                                                        record.id ?? 0,
+                                                    )}
+                                                    onCheckedChange={(
+                                                        checked,
+                                                    ) =>
+                                                        setSelected(
+                                                            checked
+                                                                ? [
+                                                                      ...selected,
+                                                                      record.id ??
+                                                                          0,
+                                                                  ]
+                                                                : selected.filter(
+                                                                      (id) =>
+                                                                          id !==
+                                                                          record.id,
+                                                                  ),
+                                                        )
+                                                    }
+                                                />
+                                            )}
+                                        </td>
                                         <td className="whitespace-nowrap">
                                             {formatShortDay(record.day)}
                                         </td>
                                         <td className="whitespace-nowrap">
-                                            <span className="font-medium">
+                                            <Link
+                                                href={
+                                                    record.id
+                                                        ? showRecord(record.id)
+                                                        : create({
+                                                              query: {
+                                                                  shift: record.shift_id,
+                                                              },
+                                                          })
+                                                }
+                                                className="font-medium underline underline-offset-4"
+                                            >
                                                 {record.staff}
-                                            </span>
+                                            </Link>
                                             <span className="block text-muted-foreground">
                                                 {record.location}
                                             </span>
@@ -280,6 +427,12 @@ export default function Attendance({
                                                 </span>
                                             ))}
                                         </td>
+                                        <td className="whitespace-nowrap">
+                                            {record.counted_minutes !== null &&
+                                                formatMinutes(
+                                                    record.counted_minutes,
+                                                )}
+                                        </td>
                                         <td>
                                             <div className="flex flex-wrap gap-1">
                                                 {record.flags.map((flag) => (
@@ -288,6 +441,9 @@ export default function Attendance({
                                                         variant="outline"
                                                     >
                                                         {flag.label}
+                                                        {flag.value ===
+                                                            'early_start' &&
+                                                            ` ${formatMinutes(record.early_minutes)}${record.counts_early_start === null ? '' : record.counts_early_start ? ', counted' : ', not counted'}`}
                                                     </Badge>
                                                 ))}
                                             </div>

@@ -38,7 +38,7 @@ class AttendanceController extends Controller
             'date' => ['nullable', 'date_format:Y-m-d'],
             'staff' => ['nullable', 'integer'],
             'location' => ['nullable', 'integer'],
-            'show' => ['nullable', Rule::in(['all', 'flagged'])],
+            'show' => ['nullable', Rule::in(['all', 'flagged', 'not_approved'])],
         ]);
         $isMonth = ($filters['period'] ?? 'week') === 'month';
         $date = CarbonImmutable::parse($filters['date'] ?? today());
@@ -50,6 +50,7 @@ class AttendanceController extends Controller
 
         $records = $this->attendanceService->list($from, $to, ['staff' => $staffId, 'location' => $locationId])
             ->when($show === 'flagged', fn ($records) => $records->filter(fn (array $record) => $record['flags'] !== []))
+            ->when($show === 'not_approved', fn ($records) => $records->filter(fn (array $record) => in_array($record['status']['value'] ?? null, ['open', 'incomplete', 'ready'])))
             ->values();
 
         return Inertia::render('attendance/index', [

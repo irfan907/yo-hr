@@ -1,0 +1,162 @@
+<?php
+
+use App\Models\AttendanceRecord;
+use App\Models\ChangeLog;
+use App\Models\User;
+use App\Modules\Pay\PayService;
+use Inertia\Testing\AssertableInertia as Assert;
+
+beforeEach(function () {
+    $this->travelTo('2026-12-30 12:00');
+    $this->sam = makeStaff();
+    $this->owner = User::factory()->create(['name' => 'Olive Owner']);
+    $this->actingAs($this->owner);
+});
+
+function times(array $changes = []): array
+{
+    return ['clocked_in' => '2026-12-29T09:00', 'clocked_out' => '2026-12-29T17:00', 'breaks' => [], 'reason' => 'Checked with Sam', ...$changes];
+}
+
+test('a correction needs a reason and shows the original time', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:12:30', '2026-12-29 17:00');
+
+    $this->put(route('records.update', $record), times(['reason' => '']))->assertSessionHasErrors('reason');
+    $this->put(route('records.update', $record), times())->assertSessionHasNoErrors();
+
+    expect($record->refresh()->clocked_in_at->format('H:i'))->toBe('09:00');
+    $this->get(route('records.show', $record))->assertInertia(fn (Assert $page) => $page
+        ->where('history.0.action', 'Corrected')->where('history.0.by', 'Olive Owner')->where('history.0.reason', 'Checked with Sam')
+        ->has('history.0.changes', 1)->where('history.0.changes.0.old', 'Tue 29 Dec, 9:12am')->where('history.0.changes.0.new', 'Tue 29 Dec, 9:00am'));
+
+    $this->put(route('records.update', $record), times())->assertSessionHasErrors(['clocked_in' => 'Nothing has changed.']);
+});
+
+test('breaks can be corrected, and must fit inside the record', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:00:20', '2026-12-29 17:00', [['2026-12-29 12:00:15', '2026-12-29 12:30']]);
+    $break = fn (string $start, string $end) => ['start' => "2026-12-29T{$start}", 'end' => "2026-12-29T{$end}"];
+
+    $this->put(route('records.update', $record), times(['breaks' => [$break('12:00', '12:45'), $break('15:00', '15:10')]]))->assertSessionHasNoErrors();
+    expect($record->refresh()->breakMinutes())->toBe(55)
+        ->and($record->clocked_in_at->format('H:i:s'))->toBe('09:00:20')
+        ->and($record->breaks[0]->started_at->format('H:i:s'))->toBe('12:00:15');
+
+    foreach ([[$break('08:00', '09:30')], [$break('12:30', '12:00')], [$break('12:00', '13:00'), $break('12:30', '14:00')]] as $breaks) {
+        $this->put(route('records.update', $record), times(['breaks' => $breaks]))->assertSessionHasErrors('breaks');
+    }
+    expect($record->refresh()->breakMinutes())->toBe(55);
+});
+
+test('impossible times are refused', function (array $times) {
+    makeRecord($this->sam, '2026-12-28 09:00', '2026-12-28 17:00');
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:01', '2026-12-29 17:00');
+
+    $this->put(route('records.update', $record), times($times))->assertSessionHasErrors('clocked_in');
+    expect($record->refresh()->clocked_in_at->format('H:i'))->toBe('09:01');
+})->with([
+    'out before in' => [['clocked_out' => '2026-12-29T08:00']],
+    'in the future' => [['clocked_out' => '2026-12-30T12:01']],
+    'overlapping another record' => [['clocked_in' => '2026-12-28T16:00']],
+    'no clock-out' => [['clocked_out' => null]],
+]);
+
+test('an incomplete record cannot be approved until the owner adds the time', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:00', null);
+
+    $this->put(route('records.approve', $record))->assertSessionHasErrors('approve');
+    $this->put(route('records.update', $record), times());
+    $this->put(route('records.approve', $record))->assertSessionHasNoErrors();
+    expect($record->refresh()->approved_at)->not->toBeNull();
+});
+
+test('an early start must be answered before approval', function (bool $counts, int $countedMinutes) {
+    $record = makeRecord(makeShift($this->sam, changes: ['planned_break_minutes' => 0]), '2026-12-29 08:45', '2026-12-29 17:00');
+    $this->put(route('records.approve', $record))->assertSessionHasErrors('approve');
+
+    $this->put(route('records.early-starts'), ['ids' => [$record->id], 'counts' => $counts]);
+    $this->put(route('records.approve', $record))->assertSessionHasNoErrors();
+    expect(app(PayService::class)->countedMinutes($record->refresh()))->toBe($countedMinutes);
+})->with(['count' => [true, 495], 'don’t count' => [false, 480]]);
+
+test('a break with no end and a location request block approval', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:00', '2026-12-29 17:00');
+    $break = $record->breaks()->create(['started_at' => '2026-12-29 12:00']);
+    $this->put(route('records.approve', $record))->assertSessionHasErrors('approve');
+
+    $break->update(['ended_at' => '2026-12-29 12:30']);
+    $record->update(['is_clock_in_provisional' => true]);
+    $this->put(route('records.approve', $record))->assertSessionHasErrors('approve');
+});
+
+test('approving together leaves flagged records to be opened', function () {
+    $clean = makeRecord(makeShift($this->sam, changes: ['planned_break_minutes' => 0]), '2026-12-29 09:00', '2026-12-29 17:00');
+    $late = makeRecord(makeShift($this->sam, '2026-12-28 09:00', '2026-12-28 17:00', ['planned_break_minutes' => 0]), '2026-12-28 09:30', '2026-12-28 17:00');
+
+    $this->put(route('records.approve-many'), ['ids' => [$clean->id, $late->id]]);
+    expect($clean->refresh()->approved_at)->not->toBeNull()->and($late->refresh()->approved_at)->toBeNull();
+
+    $this->put(route('records.approve', $late))->assertSessionHasNoErrors();
+    $this->get(route('home'))->assertInertia(fn (Assert $page) => $page->has('toCheck', 0));
+    $this->get(route('attendance.index', ['show' => 'not_approved']))->assertInertia(fn (Assert $page) => $page->has('records', 0));
+});
+
+test('an approved record is locked until it is reopened with a reason', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:00', '2026-12-29 17:00');
+    $this->put(route('records.approve', $record));
+
+    $this->put(route('records.update', $record), times(['clocked_out' => '2026-12-29T16:00']))->assertSessionHasErrors('clocked_in');
+    $this->put(route('records.reopen', $record), ['reason' => ''])->assertSessionHasErrors('reason');
+    $this->put(route('records.reopen', $record), ['reason' => 'Wrong finish'])->assertSessionHasNoErrors();
+    $this->put(route('records.update', $record), times(['clocked_out' => '2026-12-29T16:00']))->assertSessionHasNoErrors();
+
+    expect(ChangeLog::query()->whereMorphedTo('subject', $record)->orderBy('id')->pluck('action')->all())->toBe(['record approved', 'record reopened', 'record corrected']);
+});
+
+test('a missing record can be added for a shift, once', function () {
+    $shift = makeShift($this->sam);
+    $input = ['staff_id' => $this->sam->id, 'location_id' => $shift->location_id, 'shift_id' => $shift->id, ...times()];
+
+    $this->get(route('records.create', ['shift' => $shift->id]))->assertInertia(fn (Assert $page) => $page->where('shift.clocked_in', '2026-12-29T09:00'));
+    $this->post(route('records.store'), $input)->assertSessionHasNoErrors();
+    $record = AttendanceRecord::sole();
+    expect($record->shift_id)->toBe($shift->id)->and(ChangeLog::query()->whereMorphedTo('subject', $record)->sole()->action)->toBe('record added');
+
+    $this->post(route('records.store'), $input)->assertSessionHasErrors('clocked_in');
+    $this->post(route('records.store'), [...$input, 'staff_id' => makeStaff('Priya Patel')->id])->assertSessionHasErrors('shift_id');
+});
+
+test('the repeated hour in autumn is kept when nothing about it changes', function () {
+    $this->travelTo('2026-10-26 12:00');
+    $shift = makeShift($this->sam, '2026-10-24 22:00', '2026-10-25 06:00');
+    // The second 1:30am, after the clocks went back.
+    $record = makeRecord($shift, '2026-10-24 22:00', '2026-10-25T06:00:00+00:00', [['2026-10-25T01:30:00+00:00', '2026-10-25T02:00:00+00:00']]);
+
+    $this->put(route('records.update', $record), times([
+        'clocked_in' => '2026-10-24T22:00', 'clocked_out' => '2026-10-25T05:50', 'breaks' => [['start' => '2026-10-25T01:30', 'end' => '2026-10-25T02:00']],
+    ]))->assertSessionHasNoErrors();
+
+    expect($record->refresh()->breakMinutes())->toBe(30)->and($record->breaks[0]->started_at->utc()->format('H:i'))->toBe('01:30');
+});
+
+test('my hours shows corrections and answers, but never pay or other people', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 08:50', '2026-12-29 17:00', [['2026-12-29 12:00', '2026-12-29 12:30']]);
+    makeRecord(makeShift(makeStaff('Priya Patel')), '2026-12-29 09:00', '2026-12-29 17:00');
+    $hours = fn () => $this->actingAs($this->sam, 'staff')->getJson('/api/hours?week=2026-12-29')->assertOk();
+
+    $hours()->assertJsonCount(1, 'records')
+        ->assertJsonPath('counted_minutes', 450)
+        ->assertJsonPath('records.0.early_start', 'Waiting')
+        ->assertJsonPath('records.0.status.label', 'Ready to approve');
+
+    auth()->shouldUse('web');
+    $this->put(route('records.early-starts'), ['ids' => [$record->id], 'counts' => true]);
+    $this->put(route('records.update', $record), times(['clocked_in' => '2026-12-29T08:50', 'clocked_out' => '2026-12-29T16:30', 'breaks' => [['start' => '2026-12-29T12:00', 'end' => '2026-12-29T12:30']]]));
+    $this->put(route('records.approve', $record));
+
+    $response = $hours()->assertJsonPath('records.0.early_start', 'Approved')
+        ->assertJsonPath('records.0.status.label', 'Approved')
+        ->assertJsonPath('counted_minutes', 430)
+        ->assertJsonPath('records.0.corrections.0.changes.0.old', 'Tue 29 Dec, 5:00pm')
+        ->assertJsonPath('records.0.corrections.0.reason', 'Checked with Sam');
+    expect($response->content())->not->toContain('pence')->not->toContain('rate');
+});

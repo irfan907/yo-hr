@@ -19,7 +19,7 @@ use Illuminate\Validation\ValidationException;
  */
 class RequestService
 {
-    public function __construct(private ClockService $clockService, private AttendanceService $attendanceService) {}
+    public function __construct(private ClockService $clockService, private RecordService $recordService) {}
 
     /**
      * @param  array{type: RequestType, day: string, time: string|null, message: string|null}  $details
@@ -85,7 +85,7 @@ class RequestService
             $record = $request->attendanceRecord;
 
             if ($record && $request->type === RequestType::LocationClockIn) {
-                $this->attendanceService->rejectRecord($record, $note);
+                $this->recordService->rejectRecord($record, $note);
                 StaffRequest::query()
                     ->where('attendance_record_id', $record->id)
                     ->where('status', RequestStatus::Waiting)
@@ -93,7 +93,7 @@ class RequestService
                     ->get()
                     ->each(fn (StaffRequest $other) => $this->answer($other, RequestStatus::Rejected, $note));
             } elseif ($record && $request->type === RequestType::LocationClockOut) {
-                $this->attendanceService->rejectClockOut($record, $note);
+                $this->recordService->rejectClockOut($record, $note);
             }
 
             $this->answer($request, RequestStatus::Rejected, $note);
@@ -106,19 +106,19 @@ class RequestService
         $reason = $note ?? $request->type->label();
 
         if ($request->type->isLocationCheck() && ! $isChanged && $record) {
-            $this->attendanceService->confirmTime($record, $request->type->isClockIn());
+            $this->recordService->confirmTime($record, $request->type->isClockIn());
 
             return;
         }
 
         if ($request->type->isClockIn()) {
             $record
-                ? $this->attendanceService->correctTimes($record, $this->timeNear($record->day, $time, $record->shift->starts_at ?? $record->clocked_in_at), $record->clocked_out_at, $reason)
+                ? $this->recordService->correctTimes($record, $this->timeNear($record->day, $time, $record->shift->starts_at ?? $record->clocked_in_at), $record->clocked_out_at, $reason)
                 : $record = $this->addRecord($request, $time, $reason);
         } else {
             $record ??= throw ValidationException::withMessages(['time' => 'There is no clock-in that day. Add the clock-in first.']);
             $clockedOut = CarbonImmutable::parse("{$record->clocked_in_at->toDateString()} {$time}");
-            $this->attendanceService->correctTimes($record, $record->clocked_in_at, $clockedOut->lte($record->clocked_in_at) ? $clockedOut->addDay() : $clockedOut, $reason);
+            $this->recordService->correctTimes($record, $record->clocked_in_at, $clockedOut->lte($record->clocked_in_at) ? $clockedOut->addDay() : $clockedOut, $reason);
         }
 
         $request->attendance_record_id = $record->id;
@@ -141,7 +141,7 @@ class RequestService
             'is_open' => $shift->ends_at->isFuture() && ! $this->clockService->isClockedIn($shift->staff) ? true : null,
             'clocked_in_at' => $this->timeNear($shift->day, $time, $shift->starts_at),
         ]);
-        ChangeLog::record($record, 'attendance.added', null, ['clocked_in_at' => $record->clocked_in_at->toIso8601String()], $reason);
+        ChangeLog::record($record, 'record added', null, ['clocked_in_at' => $record->getAttributes()['clocked_in_at']], $reason);
 
         return $record;
     }
@@ -197,7 +197,7 @@ class RequestService
     private function answer(StaffRequest $request, RequestStatus $status, ?string $note): void
     {
         $request->fill(['status' => $status, 'owner_note' => $note, 'answered_at' => now()])->save();
-        ChangeLog::record($request, 'request.answered', ['status' => RequestStatus::Waiting->value], ['status' => $status->value], $note);
+        ChangeLog::record($request, 'request answered', ['status' => RequestStatus::Waiting->value], ['status' => $status->value], $note);
     }
 
     private function refuseIfAnswered(StaffRequest $request): void
