@@ -205,3 +205,61 @@ test('only the owner can open pay', function () {
     $this->get(route('pay.index'))->assertRedirect(route('login'));
     $this->actingAs(User::factory()->create())->get(route('pay.index', ['period' => 'week', 'date' => '2027-05-04']))->assertOk();
 });
+
+/** @return array<string, list<list<string>>> cell text by sheet name */
+function readSpreadsheet(string $contents): array
+{
+    $path = tempnam(sys_get_temp_dir(), 'test');
+    file_put_contents($path, $contents);
+    $zip = new ZipArchive;
+    $zip->open($path);
+    $sheets = [];
+
+    foreach (simplexml_load_string($zip->getFromName('xl/workbook.xml'))->sheets->sheet as $sheet) {
+        $xml = simplexml_load_string($zip->getFromName("xl/worksheets/sheet{$sheet['sheetId']}.xml"));
+
+        foreach ($xml->sheetData->row as $row) {
+            $cells = [];
+
+            foreach ($row->c as $cell) {
+                $cells[preg_replace('/\d/', '', (string) $cell['r'])] = isset($cell->is) ? (string) $cell->is->t : (string) $cell->v;
+            }
+
+            $sheets[(string) $sheet['name']][] = $cells;
+        }
+    }
+
+    unlink($path);
+
+    return $sheets;
+}
+
+test('the export matches the totals and lists what was left out', function () {
+    $this->actingAs(User::factory()->create());
+    $sam = makeStaff('Sam <Shaw> & "Co"');
+    $corrected = approvedRecord($sam, '2027-05-04 09:00', '2027-05-04 17:00', '2027-05-04 09:24', '2027-05-04 17:00');
+    $this->put(route('records.reopen', $corrected), ['reason' => 'Wrong start']);
+    $this->put(route('records.update', $corrected), ['clocked_in' => '2027-05-04T09:12', 'clocked_out' => '2027-05-04T17:00', 'breaks' => [], 'reason' => '=1+1 checked']);
+    $this->put(route('records.approve', $corrected))->assertSessionHasNoErrors();
+    makeRecord(makeShift($sam, '2027-05-05 09:00', '2027-05-05 17:00'), '2027-05-05 09:00', '2027-05-05 17:00');
+    $morgan = makeStaff('Morgan Miles', manager());
+
+    $response = $this->get(route('pay.export', ['period' => 'month', 'date' => '2027-05-01']))->assertOk()->assertDownload('hours-and-pay-2027-05.xlsx');
+    $sheets = readSpreadsheet($response->streamedContent());
+
+    expect(array_keys($sheets))->toBe(['Totals', 'Records', 'Left out'])
+        ->and($sheets['Totals'][1])->toMatchArray(['A' => $morgan->name, 'I' => '2666.67', 'J' => '2666.67'])
+        ->and($sheets['Totals'][2])->toMatchArray(['A' => 'Sam <Shaw> & "Co"', 'C' => '7.8', 'E' => '12.75', 'J' => '99.45'])
+        ->and((float) $sheets['Totals'][3]['J'])->toBe(totalsFor('2027-05-01')['total_pence'] / 100)
+        ->and($sheets['Records'])->toHaveCount(3)
+        ->and($sheets['Records'][1]['L'])->toBe('Clock-in: Tue 4 May, 9:24am → Tue 4 May, 9:12am (=1+1 checked)')
+        ->and($sheets['Left out'][1]['B'])->toBe('Wed 5 May: not approved');
+});
+
+test('a weekly export has no monthly salary', function () {
+    $this->actingAs(User::factory()->create());
+    makeStaff('Morgan Miles', manager());
+
+    $sheets = readSpreadsheet($this->get(route('pay.export', ['period' => 'week', 'date' => '2027-05-04']))->streamedContent());
+    expect($sheets['Totals'][0])->not->toContain('Monthly salary (GBP)')->and($sheets)->not->toHaveKey('Left out');
+});
