@@ -7,6 +7,7 @@ use App\Models\OffDay;
 use App\Models\RotaWeek;
 use App\Models\Shift;
 use App\Models\Staff;
+use App\Notifications\StaffAlert;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -15,6 +16,9 @@ use Illuminate\Validation\ValidationException;
 class RotaService
 {
     private const WEEKS_IN_CALENDAR = 4;
+
+    /** What staff see of a shift. */
+    private const SHOWN_TO_STAFF = ['staff_id', 'location_id', 'day', 'starts_at', 'ends_at', 'planned_break_minutes', 'note'];
 
     /**
      * Add a shift, or change an existing one. It is visible to staff straight away
@@ -52,6 +56,7 @@ class RotaService
             ))->implode(' ')]);
         }
 
+        $before = $shift->published_at ? (clone $shift)->load(['staff', 'location']) : null;
         $isVisible = (! $shift->exists || $shift->published_at) && $this->isPublished($location, $day);
 
         $shift->fill([
@@ -63,7 +68,11 @@ class RotaService
             'planned_break_minutes' => $details['planned_break_minutes'],
             'note' => $details['note'],
             'published_at' => $isVisible ? ($shift->published_at ?? now()) : null,
+            // The notification about this change is enough if the shift starts within the hour.
+            'start_reminded_at' => $isVisible && $startsAt->lte(now()->addHour()) ? now() : null,
         ])->save();
+        $shift->setRelation('staff', $staff)->setRelation('location', $location);
+        $this->notifyAboutChange($before, $isVisible ? $shift : null);
 
         return $shift;
     }
@@ -72,6 +81,31 @@ class RotaService
     {
         $this->refuseIfClockedIn($shift);
         $shift->delete();
+        $this->notifyAboutChange($shift->published_at ? $shift : null, null);
+    }
+
+    /**
+     * Tell the people affected by a change to what staff can see.
+     *
+     * @param  Shift|null  $before  null if staff couldn't see it before
+     * @param  Shift|null  $after  null if staff can't see it now
+     */
+    private function notifyAboutChange(?Shift $before, ?Shift $after): void
+    {
+        $isSamePerson = $before && $after && $before->staff_id === $after->staff_id;
+
+        if ($before && ! $isSamePerson) {
+            $before->staff->notify(new StaffAlert('Shift removed', $this->describe($before), 'rota'));
+        }
+
+        if ($after && (! $isSamePerson || $after->wasChanged(self::SHOWN_TO_STAFF))) {
+            $after->staff->notify(new StaffAlert($isSamePerson ? 'Shift changed' : 'New shift', $this->describe($after), 'rota'));
+        }
+    }
+
+    private function describe(Shift $shift): string
+    {
+        return "{$shift->day->format('D j M')}, {$shift->starts_at->format('g:ia')} to {$shift->ends_at->format('g:ia')} at {$shift->location->name}.";
     }
 
     public function setOff(Staff $staff, CarbonImmutable $day, bool $isOff): void
@@ -149,8 +183,13 @@ class RotaService
                 ?? new RotaWeek(['location_id' => $location->id, 'starts_on' => $monday]);
             $week->fill(['published_at' => now()])->save();
 
-            $drafts = Shift::query()->inWeek($monday)->where('location_id', $location->id)->whereNull('published_at')->get();
+            $drafts = Shift::query()->inWeek($monday)->where('location_id', $location->id)->whereNull('published_at')->with('staff')->get();
             $drafts->each->update(['published_at' => now()]);
+
+            foreach ($drafts->groupBy('staff_id') as $shifts) {
+                $count = $shifts->count() === 1 ? '1 new shift' : "{$shifts->count()} new shifts";
+                $shifts->firstOrFail()->staff->notify(new StaffAlert('Your rota is ready', "{$count} at {$location->name}, week of {$monday->format('j M')}.", 'rota'));
+            }
 
             return $drafts;
         });

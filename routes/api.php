@@ -21,6 +21,7 @@ Route::middleware('throttle:staff-login')->group(function () {
 // Staff tokens only. An admin session or token is refused.
 Route::middleware('auth:staff')->group(function () {
     Route::get('me', [StaffAppController::class, 'me']);
+    Route::post('push-token', [StaffAppController::class, 'savePushToken']);
     Route::post('logout', [StaffAppController::class, 'logout']);
     Route::get('home', [ClockAppController::class, 'show']);
     Route::post('clock-in', [ClockAppController::class, 'clockIn']);

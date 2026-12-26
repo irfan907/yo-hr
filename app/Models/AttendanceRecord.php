@@ -28,12 +28,13 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable|null $rejected_at the owner rejected the whole record, so it never counts
  * @property CarbonImmutable|null $approved_at locked and included in exports
  * @property bool|null $counts_early_start the owner's answer, or null until answered
+ * @property CarbonImmutable|null $clock_out_reminded_at
  * @property-read Staff $staff
  * @property-read Location $location
  * @property-read Shift|null $shift
  * @property-read Collection<int, AttendanceBreak> $breaks
  */
-#[Fillable(['staff_id', 'location_id', 'shift_id', 'day', 'is_open', 'clocked_in_at', 'clocked_out_at', 'clock_in_distance_metres', 'clock_out_distance_metres', 'is_clock_in_provisional', 'is_clock_out_provisional', 'rejected_at', 'approved_at', 'counts_early_start'])]
+#[Fillable(['staff_id', 'location_id', 'shift_id', 'day', 'is_open', 'clocked_in_at', 'clocked_out_at', 'clock_in_distance_metres', 'clock_out_distance_metres', 'is_clock_in_provisional', 'is_clock_out_provisional', 'rejected_at', 'approved_at', 'counts_early_start', 'clock_out_reminded_at'])]
 class AttendanceRecord extends Model
 {
     /** @var array<string, mixed> */
@@ -109,6 +110,7 @@ class AttendanceRecord extends Model
             'is_clock_out_provisional' => 'boolean',
             'rejected_at' => UtcDateTime::class,
             'approved_at' => UtcDateTime::class,
+            'clock_out_reminded_at' => UtcDateTime::class,
             'counts_early_start' => 'boolean',
         ];
     }

@@ -20,6 +20,12 @@ The owner plans shifts for the week, marks people Off, copies last week, and pub
 - Overlaps for the same person, across all locations, show a warning but can still be saved.
 - Copy last week keeps the same local times. It skips inactive staff and locations, Off days and overlaps, and lists them.
 
+## Notifications
+
+- Publishing tells each person with a newly visible shift, once. Publishing again tells only people with new shifts.
+- Adding, changing or removing a visible shift tells the person affected. Giving it to someone else tells both people.
+- Copied drafts tell nobody until they are published.
+
 ## Files
 
 - RotaController.php: rota screen, shift actions, Off days and copying

@@ -74,8 +74,15 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Due later: everything else today with no clock-in yet.
 - To check: every flagged record that is finished or incomplete, oldest first. Absences are only in Attendance.
 
+## Notifications
+
+- `reminders:send` runs every minute. It reminds people an hour before a published shift, and 15 minutes after the planned finish if they are still clocked in.
+- Each reminder is sent once. A new or changed shift that starts within the hour gets no extra reminder.
+- Answering a request tells the person who sent it. The owner's own correction or added record tells the person it belongs to.
+
 ## Files
 
+- ReminderService.php: finds who to remind
 - ClockAppController.php: Home, clock in and clock out for the app
 - ClockService.php: the rules for the app
 - AttendanceController.php: the owner's Today and Attendance screens

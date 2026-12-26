@@ -7,6 +7,7 @@ use App\Models\AttendanceRecord;
 use App\Models\ChangeLog;
 use App\Models\Shift;
 use App\Modules\Pay\PayService;
+use App\Notifications\StaffAlert;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +40,7 @@ class RecordService
             }
 
             $this->saveWithLog($record, 'record corrected', $times['reason'], $oldBreaks === $newBreaks ? null : [$oldBreaks, $newBreaks]);
+            $this->notifyCorrected($record);
         });
     }
 
@@ -76,6 +78,7 @@ class RecordService
                 'breaks' => $breaks,
             ], $times['reason']);
             $this->payService->clearOvertimeApproval($record);
+            $this->notifyCorrected($record);
 
             return $record;
         });
@@ -142,6 +145,14 @@ class RecordService
         $record->breaks()->update(['is_open' => null]);
         $record->fill(['rejected_at' => now(), 'is_open' => null, 'shift_id' => null]);
         $this->saveWithLog($record, 'record rejected', $reason);
+    }
+
+    /**
+     * Only for the owner's own changes. A request's answer has its own notification.
+     */
+    private function notifyCorrected(AttendanceRecord $record): void
+    {
+        $record->staff->notify(new StaffAlert('Your hours were changed', "See what changed on {$record->day->format('D j M')} in My hours.", 'hours'));
     }
 
     /**
