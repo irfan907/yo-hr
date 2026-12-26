@@ -1,0 +1,552 @@
+import { Form, Head, Link, usePage } from '@inertiajs/react';
+import { useState } from 'react';
+import StaffController from '@/actions/App/Modules/Staff/StaffController';
+import Heading from '@/components/heading';
+import InputError from '@/components/input-error';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+    Dialog,
+    DialogClose,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
+import { formatDay, formatMinutes, formatMoney } from '@/lib/format';
+import { index } from '@/routes/staff';
+import { index as payTypesIndex } from '@/routes/pay-types';
+
+type Pay = {
+    pay_type_id: number;
+    hourly_rate_pence: number | null;
+    yearly_salary_pence: number | null;
+    contracted_weekly_minutes: number | null;
+    overtime_rate_pence: number | null;
+};
+
+type PayLine = Pay & { id: number; pay_type: string; starts_on: string };
+
+type StaffMember = {
+    id: number;
+    name: string;
+    email: string;
+    phone: string | null;
+    job_role: string | null;
+    start_date: string;
+    left_on: string | null;
+    is_active: boolean;
+    location_ids: number[];
+    current_pay_id: number | null;
+    pay_history: PayLine[];
+};
+
+type PayType = { id: number; name: string; amounts: (keyof Pay)[] };
+
+type Props = {
+    staff: StaffMember | null;
+    locations: { id: number; name: string }[];
+    payTypes: PayType[];
+    today: string;
+};
+
+type Errors = Partial<Record<string, string>>;
+
+/** The amounts are typed in pounds and hours, and stored in pence and minutes. */
+const amountFields = [
+    {
+        column: 'hourly_rate_pence',
+        name: 'hourly_rate',
+        label: 'Hourly rate',
+        divideBy: 100,
+    },
+    {
+        column: 'yearly_salary_pence',
+        name: 'yearly_salary',
+        label: 'Yearly salary',
+        divideBy: 100,
+    },
+    {
+        column: 'contracted_weekly_minutes',
+        name: 'contracted_hours',
+        label: 'Contracted hours each week',
+        divideBy: 60,
+    },
+    {
+        column: 'overtime_rate_pence',
+        name: 'overtime_rate',
+        label: 'Overtime rate per hour',
+        divideBy: 100,
+    },
+] as const;
+
+function PayFields({
+    payTypes,
+    current,
+    errors,
+}: {
+    payTypes: PayType[];
+    current?: PayLine;
+    errors: Errors;
+}) {
+    const { currency } = usePage().props;
+    const [payTypeId, setPayTypeId] = useState(
+        String(current?.pay_type_id ?? ''),
+    );
+    const needed =
+        payTypes.find((payType) => String(payType.id) === payTypeId)?.amounts ??
+        [];
+
+    return (
+        <>
+            <div className="grid gap-2">
+                <Label htmlFor="pay_type_id">Pay type</Label>
+                <Select
+                    name="pay_type_id"
+                    value={payTypeId}
+                    onValueChange={setPayTypeId}
+                    required
+                >
+                    <SelectTrigger id="pay_type_id" className="w-full">
+                        <SelectValue placeholder="Choose a pay type" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {payTypes.map((payType) => (
+                            <SelectItem
+                                key={payType.id}
+                                value={String(payType.id)}
+                            >
+                                {payType.name}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+                <InputError message={errors.pay_type_id} />
+            </div>
+
+            {amountFields
+                .filter((field) => needed.includes(field.column))
+                .map((field) => {
+                    const amount = current?.[field.column];
+
+                    return (
+                        <div key={field.name} className="grid gap-2">
+                            <Label htmlFor={field.name}>
+                                {field.label}
+                                {field.divideBy === 100 && ` (${currency})`}
+                            </Label>
+                            <Input
+                                id={field.name}
+                                name={field.name}
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                defaultValue={
+                                    amount
+                                        ? +(amount / field.divideBy).toFixed(2)
+                                        : ''
+                                }
+                                className="w-44"
+                                required
+                            />
+                            <InputError message={errors[field.name]} />
+                        </div>
+                    );
+                })}
+        </>
+    );
+}
+
+function DetailFields({
+    staff,
+    locations,
+    today,
+    errors,
+}: Pick<Props, 'staff' | 'locations' | 'today'> & { errors: Errors }) {
+    return (
+        <>
+            <div className="grid gap-6 sm:grid-cols-2">
+                <div className="grid content-start gap-2">
+                    <Label htmlFor="name">Name</Label>
+                    <Input
+                        id="name"
+                        name="name"
+                        defaultValue={staff?.name}
+                        maxLength={100}
+                        required
+                    />
+                    <InputError message={errors.name} />
+                </div>
+                <div className="grid content-start gap-2">
+                    <Label htmlFor="job_role">Job role (optional)</Label>
+                    <Input
+                        id="job_role"
+                        name="job_role"
+                        defaultValue={staff?.job_role ?? ''}
+                        maxLength={100}
+                    />
+                    <InputError message={errors.job_role} />
+                </div>
+                <div className="grid content-start gap-2">
+                    <Label htmlFor="email">Email</Label>
+                    <Input
+                        id="email"
+                        name="email"
+                        type="email"
+                        defaultValue={staff?.email}
+                        maxLength={255}
+                        required
+                    />
+                    <InputError message={errors.email} />
+                </div>
+                <div className="grid content-start gap-2">
+                    <Label htmlFor="phone">Phone (optional)</Label>
+                    <Input
+                        id="phone"
+                        name="phone"
+                        type="tel"
+                        defaultValue={staff?.phone ?? ''}
+                        maxLength={30}
+                    />
+                    <InputError message={errors.phone} />
+                </div>
+                <div className="grid content-start gap-2">
+                    <Label htmlFor="start_date">Start date</Label>
+                    <Input
+                        id="start_date"
+                        name="start_date"
+                        type="date"
+                        defaultValue={staff?.start_date ?? today}
+                        className="w-44"
+                        required
+                    />
+                    <InputError message={errors.start_date} />
+                </div>
+            </div>
+
+            <fieldset className="grid gap-3">
+                <legend className="mb-3 text-sm font-medium">Locations</legend>
+                {locations.map((location) => (
+                    <div key={location.id} className="flex items-center gap-3">
+                        <Checkbox
+                            id={`location-${location.id}`}
+                            name="location_ids[]"
+                            value={String(location.id)}
+                            defaultChecked={staff?.location_ids.includes(
+                                location.id,
+                            )}
+                        />
+                        <Label htmlFor={`location-${location.id}`}>
+                            {location.name}
+                        </Label>
+                    </div>
+                ))}
+                <InputError message={errors.location_ids} />
+            </fieldset>
+        </>
+    );
+}
+
+function PayHistory({
+    staff,
+    onChange,
+}: {
+    staff: StaffMember;
+    onChange: () => void;
+}) {
+    const { currency } = usePage().props;
+
+    const describe = (line: PayLine) =>
+        [
+            line.hourly_rate_pence &&
+                `${formatMoney(line.hourly_rate_pence, currency)} an hour`,
+            line.yearly_salary_pence &&
+                `${formatMoney(line.yearly_salary_pence, currency)} a year`,
+            line.contracted_weekly_minutes &&
+                `${formatMinutes(line.contracted_weekly_minutes)} a week`,
+            line.overtime_rate_pence &&
+                `overtime ${formatMoney(line.overtime_rate_pence, currency)} an hour`,
+        ]
+            .filter(Boolean)
+            .join(', ');
+
+    return (
+        <section className="space-y-4">
+            <div className="flex items-start justify-between gap-4">
+                <Heading
+                    variant="small"
+                    title="Pay"
+                    description="Every change is kept, newest first"
+                />
+                <Button variant="outline" onClick={onChange}>
+                    Change pay
+                </Button>
+            </div>
+            <ul className="divide-y rounded-lg border">
+                {staff.pay_history.map((line) => (
+                    <li key={line.id} className="space-y-1 p-4 text-sm">
+                        <p className="flex items-center gap-2 font-medium">
+                            From {formatDay(line.starts_on)}
+                            {line.id === staff.current_pay_id && (
+                                <Badge variant="secondary">Now</Badge>
+                            )}
+                        </p>
+                        <p className="text-muted-foreground">
+                            {line.pay_type}: {describe(line)}
+                        </p>
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+export default function StaffForm({
+    staff,
+    locations,
+    payTypes,
+    today,
+}: Props) {
+    const [openDialog, setOpenDialog] = useState<'pay' | 'status' | null>(null);
+    const currentPay = staff?.pay_history.find(
+        (line) => line.id === staff.current_pay_id,
+    );
+
+    if (!staff && (locations.length === 0 || payTypes.length === 0)) {
+        return (
+            <div className="max-w-2xl px-4 py-6">
+                <Head title="Add staff" />
+                <Heading
+                    title="Add staff"
+                    description="Before adding staff, you need at least one active location and one active pay type."
+                />
+                <div className="flex gap-2">
+                    {locations.length === 0 && (
+                        <Button asChild>
+                            <Link href="/locations">Add a location</Link>
+                        </Button>
+                    )}
+                    {payTypes.length === 0 && (
+                        <Button asChild>
+                            <Link href={payTypesIndex()}>Add a pay type</Link>
+                        </Button>
+                    )}
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <>
+            <Head title={staff?.name ?? 'Add staff'} />
+
+            <div className="max-w-2xl space-y-12 px-4 py-6">
+                <Form
+                    {...(staff
+                        ? StaffController.update.form(staff.id)
+                        : StaffController.store.form())}
+                    options={{ preserveScroll: true }}
+                    className="space-y-6"
+                >
+                    {({ processing, errors }) => (
+                        <>
+                            <div className="flex items-start justify-between gap-4">
+                                <Heading
+                                    title={staff?.name ?? 'Add staff'}
+                                    description={
+                                        staff && !staff.is_active
+                                            ? `Inactive${staff.left_on ? ` since ${formatDay(staff.left_on)}` : ''}`
+                                            : undefined
+                                    }
+                                />
+                                {staff && (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        onClick={() => setOpenDialog('status')}
+                                    >
+                                        {staff.is_active
+                                            ? 'Deactivate'
+                                            : 'Activate'}
+                                    </Button>
+                                )}
+                            </div>
+
+                            <DetailFields
+                                staff={staff}
+                                locations={locations}
+                                today={today}
+                                errors={errors}
+                            />
+
+                            {!staff && (
+                                <>
+                                    <Heading
+                                        variant="small"
+                                        title="Pay"
+                                        description="Applies from the start date"
+                                    />
+                                    <PayFields
+                                        payTypes={payTypes}
+                                        errors={errors}
+                                    />
+                                </>
+                            )}
+
+                            <Button disabled={processing}>
+                                {staff ? 'Save details' : 'Add staff'}
+                            </Button>
+                        </>
+                    )}
+                </Form>
+
+                {staff && (
+                    <PayHistory
+                        staff={staff}
+                        onChange={() => setOpenDialog('pay')}
+                    />
+                )}
+            </div>
+
+            {staff && (
+                <Dialog
+                    open={openDialog !== null}
+                    onOpenChange={(open) => !open && setOpenDialog(null)}
+                >
+                    {openDialog === 'pay' && (
+                        <DialogContent className="max-h-[90svh] overflow-y-auto">
+                            <DialogHeader>
+                                <DialogTitle>Change pay</DialogTitle>
+                                <DialogDescription>
+                                    Earlier shifts keep the old pay. To correct
+                                    a mistake, use the same start date as the
+                                    line in the history.
+                                </DialogDescription>
+                            </DialogHeader>
+                            <Form
+                                {...StaffController.changePay.form(staff.id)}
+                                options={{ preserveScroll: true }}
+                                onSuccess={() => setOpenDialog(null)}
+                                className="space-y-6"
+                            >
+                                {({ processing, errors }) => (
+                                    <>
+                                        <PayFields
+                                            payTypes={payTypes}
+                                            current={currentPay}
+                                            errors={errors}
+                                        />
+                                        <div className="grid gap-2">
+                                            <Label htmlFor="starts_on">
+                                                Starts on
+                                            </Label>
+                                            <Input
+                                                id="starts_on"
+                                                name="starts_on"
+                                                type="date"
+                                                className="w-44"
+                                                aria-describedby="starts-hint"
+                                                required
+                                            />
+                                            <p
+                                                id="starts-hint"
+                                                className="text-sm text-muted-foreground"
+                                            >
+                                                Hourly rates: any day.
+                                                Contracted hours and overtime
+                                                rates: a Monday. Salary and pay
+                                                type: the 1st of a month.
+                                            </p>
+                                            <InputError
+                                                message={errors.starts_on}
+                                            />
+                                        </div>
+                                        <DialogFooter>
+                                            <DialogClose asChild>
+                                                <Button
+                                                    type="button"
+                                                    variant="secondary"
+                                                >
+                                                    Cancel
+                                                </Button>
+                                            </DialogClose>
+                                            <Button disabled={processing}>
+                                                Save
+                                            </Button>
+                                        </DialogFooter>
+                                    </>
+                                )}
+                            </Form>
+                        </DialogContent>
+                    )}
+                    {openDialog === 'status' && (
+                        <DialogContent>
+                            <DialogHeader>
+                                <DialogTitle>
+                                    {staff.is_active
+                                        ? 'Deactivate'
+                                        : 'Activate'}{' '}
+                                    {staff.name}?
+                                </DialogTitle>
+                                <DialogDescription>
+                                    {staff.is_active
+                                        ? 'Their access ends straight away. Their history is kept, and you can activate them again.'
+                                        : 'They can be given shifts again.'}
+                                </DialogDescription>
+                            </DialogHeader>
+                            <Form
+                                {...StaffController.updateStatus.form(staff.id)}
+                                options={{ preserveScroll: true }}
+                                onSuccess={() => setOpenDialog(null)}
+                            >
+                                {({ processing, errors }) => (
+                                    <>
+                                        <input
+                                            type="hidden"
+                                            name="is_active"
+                                            value={staff.is_active ? '0' : '1'}
+                                        />
+                                        <InputError
+                                            message={errors.is_active}
+                                            className="mb-4"
+                                        />
+                                        <DialogFooter>
+                                            <DialogClose asChild>
+                                                <Button
+                                                    type="button"
+                                                    variant="secondary"
+                                                >
+                                                    Cancel
+                                                </Button>
+                                            </DialogClose>
+                                            <Button disabled={processing}>
+                                                {staff.is_active
+                                                    ? 'Deactivate'
+                                                    : 'Activate'}
+                                            </Button>
+                                        </DialogFooter>
+                                    </>
+                                )}
+                            </Form>
+                        </DialogContent>
+                    )}
+                </Dialog>
+            )}
+        </>
+    );
+}
+
+StaffForm.layout = {
+    breadcrumbs: [{ title: 'Staff', href: index() }],
+};

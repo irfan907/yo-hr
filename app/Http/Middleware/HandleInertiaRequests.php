@@ -44,6 +44,7 @@ class HandleInertiaRequests extends Middleware
                 'name' => $settings->brand_name,
                 'logoUrl' => $settings->logoUrl(),
             ],
+            'currency' => $settings->currency->value,
             'auth' => [
                 'user' => $request->user(),
             ],

@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { MapPin, Settings } from 'lucide-react';
+import { Banknote, MapPin, Settings, Users } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
@@ -14,6 +14,8 @@ import {
 } from '@/components/ui/sidebar';
 import { edit } from '@/routes/business-settings';
 import { index as locations } from '@/routes/locations';
+import { index as payTypes } from '@/routes/pay-types';
+import { index as staff } from '@/routes/staff';
 import type { NavItem } from '@/types';
 
 const mainNavItems: NavItem[] = [
@@ -21,6 +23,16 @@ const mainNavItems: NavItem[] = [
         title: 'Locations',
         href: locations(),
         icon: MapPin,
+    },
+    {
+        title: 'Pay types',
+        href: payTypes(),
+        icon: Banknote,
+    },
+    {
+        title: 'Staff',
+        href: staff(),
+        icon: Users,
     },
     {
         title: 'Settings',
