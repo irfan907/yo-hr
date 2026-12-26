@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Attendance\AttendanceController;
+use App\Modules\Attendance\KioskController;
 use App\Modules\Attendance\RecordsController;
 use App\Modules\Attendance\RequestsController;
 use App\Modules\Business\BusinessSettingsController;
@@ -11,6 +12,7 @@ use App\Modules\Rota\RotaController;
 use App\Modules\Staff\PayTypesController;
 use App\Modules\Staff\StaffController;
 use App\Modules\Staff\StaffPagesController;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Route;
 
 // Business
@@ -22,6 +24,8 @@ Route::middleware('auth')->group(function () {
     Route::post('locations', [LocationsController::class, 'store'])->name('locations.store');
     Route::put('locations/{location}', [LocationsController::class, 'update'])->name('locations.update');
     Route::patch('locations/{location}/status', [LocationsController::class, 'updateStatus'])->name('locations.status');
+    Route::post('locations/{location}/kiosk', [KioskController::class, 'store'])->name('kiosk.store');
+    Route::delete('kiosks/{kiosk}', [KioskController::class, 'destroy'])->name('kiosk.destroy');
 
     // Only on test copies. In production these answer "not found".
     Route::get('test-tools', [TestToolsController::class, 'edit'])->name('test-tools.edit');
@@ -38,6 +42,8 @@ Route::middleware('auth')->group(function () {
     Route::put('staff/{staff}', [StaffController::class, 'update'])->name('staff.update');
     Route::post('staff/{staff}/pay', [StaffController::class, 'changePay'])->name('staff.pay');
     Route::post('staff/{staff}/invite', [StaffController::class, 'invite'])->name('staff.invite');
+    Route::post('staff/{staff}/pin', [StaffController::class, 'createPin'])->name('staff.pin.store');
+    Route::delete('staff/{staff}/pin', [StaffController::class, 'removePin'])->name('staff.pin.destroy');
     Route::patch('staff/{staff}/status', [StaffController::class, 'updateStatus'])->name('staff.status');
 
     Route::get('pay-types', [PayTypesController::class, 'index'])->name('pay-types.index');
@@ -61,6 +67,7 @@ Route::middleware('auth')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::get('attendance/pay', [PayController::class, 'index'])->name('pay.index');
     Route::get('attendance/pay/export', [PayController::class, 'export'])->name('pay.export');
+    Route::post('attendance/pay/finalise', [PayController::class, 'finalise'])->name('pay.finalise');
     Route::put('attendance/pay/{staff}/overtime', [PayController::class, 'approveOvertime'])->name('pay.overtime');
     Route::put('attendance/pay/{staff}/part-month', [PayController::class, 'updatePartMonth'])->name('pay.part-month');
 });
@@ -73,11 +80,20 @@ Route::middleware('auth')->group(function () {
     Route::put('attendance/early-starts', [RecordsController::class, 'answerEarlyStarts'])->name('records.early-starts');
     Route::get('attendance/create', [RecordsController::class, 'create'])->name('records.create');
     Route::post('attendance', [RecordsController::class, 'store'])->name('records.store');
+    Route::get('attendance/photos/{photo}', [KioskController::class, 'photo'])->name('attendance-photos.show');
     Route::get('attendance/{record}', [RecordsController::class, 'show'])->name('records.show');
     Route::put('attendance/{record}', [RecordsController::class, 'update'])->name('records.update');
     Route::put('attendance/{record}/approve', [RecordsController::class, 'approve'])->name('records.approve');
     Route::put('attendance/{record}/reopen', [RecordsController::class, 'reopen'])->name('records.reopen');
     Route::put('requests/{staffRequest}', [RequestsController::class, 'update'])->name('requests.update');
+});
+
+// The shared tablet. There is no login: the device's cookie and the person's PIN are checked each time.
+// A tablet stays open longer than a session lasts, so it can't use the usual form token. The PIN does that job.
+Route::middleware('throttle:120,1')->withoutMiddleware(PreventRequestForgery::class)->group(function () {
+    Route::get('kiosk', [KioskController::class, 'show'])->name('kiosk.show');
+    Route::post('kiosk/pin', [KioskController::class, 'checkPin'])->name('kiosk.pin');
+    Route::post('kiosk/clock', [KioskController::class, 'clock'])->name('kiosk.clock');
 });
 
 // Public pages that staff open from an email

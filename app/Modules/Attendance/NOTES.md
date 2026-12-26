@@ -74,6 +74,15 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Due later: everything else today with no clock-in yet.
 - To check: every flagged record that is finished or incomplete, oldest first. Absences are only in Attendance.
 
+### Kiosk
+
+- A shared tablet at one location, open at `/kiosk` in its browser. Nobody is signed in on it.
+- The owner signs in on the tablet once and chooses Use as kiosk on Locations. That signs them out and leaves a long-lasting cookie. Removing the kiosk there stops it working.
+- The PIN alone says who someone is. It is sent with every request. Ten wrong PINs lock that tablet for five minutes.
+- The clocking rules are the same as in the app, using the tablet's location as the person's position.
+- Every clock-in, clock-out and break needs a photo. Checking a PIN without doing anything saves none.
+- Photos are private files that only the owner can open, on the record. Finalising payroll deletes them. They are never in backups.
+
 ## Notifications
 
 - `reminders:send` runs every minute. It reminds people an hour before a published shift, and 15 minutes after the planned finish if they are still clocked in.
@@ -89,10 +98,11 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - AttendanceService.php: everything shown, including flags, statuses, Today, the list and My hours
 - RecordsController.php, RecordService.php: correcting, approving, reopening and adding records
 - HoursAppController.php: My hours in the app
-- app/Enums: AttendanceFlag, RecordStatus
-- Models: AttendanceRecord, AttendanceBreak, StaffRequest
-- Pages: resources/js/pages/attendance (today, index, record, create)
-- Tests: tests/Feature/ClockTest.php (app), tests/Feature/AttendanceTest.php (owner), tests/Feature/RequestTest.php, tests/Feature/RecordTest.php
+- KioskController.php, KioskService.php: the kiosk, its photos and setting it up
+- app/Enums: AttendanceFlag, RecordStatus, KioskAction
+- Models: AttendanceRecord, AttendanceBreak, StaffRequest, Kiosk, AttendancePhoto
+- Pages: resources/js/pages/attendance (today, index, record, create), resources/js/pages/kiosk.tsx
+- Tests: tests/Feature/ClockTest.php (app), tests/Feature/AttendanceTest.php (owner), tests/Feature/RequestTest.php, tests/Feature/RecordTest.php, tests/Feature/KioskTest.php
 - RequestAppController.php, RequestsController.php, RequestService.php: staff requests and the owner's answers
 
 ## App routes
@@ -121,3 +131,5 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Someone with a shift later today, or within 2 hours, can't clock in without a shift. Otherwise the 15-minute limit could be avoided. The owner can add an extra shift instead.
 - Only the distance is saved, never where the phone was.
 - A phone unsure of its place by more than 100 metres, or the clock-in distance if larger, is asked to try again.
+- The kiosk routes skip Laravel's form token, because a tablet stays open longer than a session. The kiosk cookie and PIN are checked instead.
+- The kiosk is a web page, so any tablet with a browser and front camera works. Browsers allow the camera only over https.

@@ -14,6 +14,8 @@ class StaffLoginService
 {
     public const INVITE_DAYS = 7;
 
+    private const PIN_LENGTH = 6;
+
     /**
      * A new invite replaces the old one, which stops working.
      *
@@ -115,6 +117,45 @@ class StaffLoginService
     {
         PersonalAccessToken::query()->where('push_token', $pushToken)->whereKeyNot($login->id)->update(['push_token' => null]);
         $login->forceFill(['push_token' => $pushToken])->save();
+    }
+
+    /**
+     * Lets someone use a kiosk. A new PIN replaces the old one.
+     *
+     * @return string the PIN, which is not saved and can't be shown again
+     */
+    public function createPin(Staff $staff): string
+    {
+        if (! $staff->is_active) {
+            throw ValidationException::withMessages(['pin' => 'Activate this person first.']);
+        }
+
+        // The PIN alone says who someone is, so no two people can have the same one.
+        do {
+            $pin = str_pad((string) random_int(0, 10 ** self::PIN_LENGTH - 1), self::PIN_LENGTH, '0', STR_PAD_LEFT);
+        } while (Staff::query()->where('kiosk_pin_hash', $this->hashPin($pin))->exists());
+
+        $staff->forceFill(['kiosk_pin_hash' => $this->hashPin($pin)])->save();
+
+        return $pin;
+    }
+
+    public function removePin(Staff $staff): void
+    {
+        $staff->forceFill(['kiosk_pin_hash' => null])->save();
+    }
+
+    public function findByPin(string $pin): ?Staff
+    {
+        return Staff::query()->where('kiosk_pin_hash', $this->hashPin($pin))->where('is_active', true)->first();
+    }
+
+    /**
+     * There are few enough PINs to try them all, so the hash also needs the app's secret key.
+     */
+    private function hashPin(string $pin): string
+    {
+        return hash_hmac('sha256', $pin, config('app.key'));
     }
 
     private function hash(string $code): string

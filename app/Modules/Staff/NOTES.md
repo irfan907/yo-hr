@@ -30,6 +30,12 @@ Public: `GET /api/brand`, `GET /api/invites/{code}`, `POST /api/invites/{code}/a
 
 With a staff token: `GET /api/me`, `POST /api/logout`
 
+## Kiosk PINs
+
+- Someone can use a kiosk only if they have a PIN. The owner creates or removes it on their page, and it is shown once.
+- PINs are six random digits, different for everyone. Only a hash made with `APP_KEY` is saved, so changing that key means creating every PIN again.
+- Deactivating someone removes their PIN.
+
 ## Phone notifications
 
 - `POST /api/push-token` saves where to send a phone's notifications. It is kept on that phone's login, so signing out or ending access stops them.

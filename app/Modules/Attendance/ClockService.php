@@ -200,7 +200,7 @@ class ClockService
         });
     }
 
-    private function openRecord(Staff $staff): ?AttendanceRecord
+    public function openRecord(Staff $staff): ?AttendanceRecord
     {
         return AttendanceRecord::query()->where('staff_id', $staff->id)->where('is_open', true)->first();
     }

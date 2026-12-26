@@ -27,11 +27,12 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string|null $password
  * @property CarbonImmutable|null $invite_expires_at
  * @property CarbonImmutable|null $joined_at
+ * @property string|null $kiosk_pin_hash null if they can't use a kiosk
  * @property-read Collection<int, Location> $locations
  * @property-read Collection<int, PayRate> $payRates
  */
 #[Fillable(['name', 'email', 'phone', 'job_role', 'start_date', 'left_on', 'is_active'])]
-#[Hidden(['password', 'invite_token_hash'])]
+#[Hidden(['password', 'invite_token_hash', 'kiosk_pin_hash'])]
 class Staff extends Authenticatable
 {
     use HasApiTokens, Notifiable;

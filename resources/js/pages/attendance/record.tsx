@@ -7,13 +7,19 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { formatMinutes, formatShortDay, formatTimes } from '@/lib/format';
+import {
+    formatMinutes,
+    formatShortDay,
+    formatTime,
+    formatTimes,
+} from '@/lib/format';
 import type { AttendanceRow } from '@/pages/attendance/index';
 import RequestDialog from '@/pages/attendance/request-dialog';
 import type { OpenRequest } from '@/pages/attendance/request-dialog';
 import TimeFields from '@/pages/attendance/time-fields';
 import type { TimesInput } from '@/pages/attendance/time-fields';
 import { index } from '@/routes/attendance';
+import { show as showPhoto } from '@/routes/attendance-photos';
 
 type RecordDetails = AttendanceRow & {
     id: number;
@@ -36,6 +42,8 @@ type Props = {
     history: HistoryEntry[];
     /** Why it can't be approved yet. */
     approvalProblem: string | null;
+    /** From a kiosk, until payroll is finalised. */
+    photos: { id: number; label: string; time: string }[];
 };
 
 function Correction({
@@ -131,6 +139,7 @@ export default function Record({
     requests,
     history,
     approvalProblem,
+    photos,
 }: Props) {
     const [editing, setEditing] = useState<'times' | 'reopen' | null>(null);
     const [answering, setAnswering] = useState<OpenRequest | null>(null);
@@ -213,6 +222,29 @@ export default function Record({
                         </div>
                     ))}
                 </dl>
+
+                {photos.length > 0 && (
+                    <section aria-labelledby="photos">
+                        <h2 id="photos" className="font-medium">
+                            Kiosk photos
+                        </h2>
+                        <p className="mb-3 text-sm text-muted-foreground">
+                            Deleted when you finalise payroll for this day
+                        </p>
+                        <ul className="flex flex-wrap gap-4">
+                            {photos.map((photo) => (
+                                <li key={photo.id} className="text-sm">
+                                    <img
+                                        src={showPhoto(photo.id).url}
+                                        alt={`${record.staff}, ${photo.label}`}
+                                        className="mb-1 h-36 rounded-lg border"
+                                    />
+                                    {photo.label}, {formatTime(photo.time)}
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
 
                 {requests.map((request) => (
                     <div

@@ -33,12 +33,21 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Location $location
  * @property-read Shift|null $shift
  * @property-read Collection<int, AttendanceBreak> $breaks
+ * @property-read Collection<int, AttendancePhoto> $photos
  */
 #[Fillable(['staff_id', 'location_id', 'shift_id', 'day', 'is_open', 'clocked_in_at', 'clocked_out_at', 'clock_in_distance_metres', 'clock_out_distance_metres', 'is_clock_in_provisional', 'is_clock_out_provisional', 'rejected_at', 'approved_at', 'counts_early_start', 'clock_out_reminded_at'])]
 class AttendanceRecord extends Model
 {
     /** @var array<string, mixed> */
     protected $attributes = ['is_clock_in_provisional' => false, 'is_clock_out_provisional' => false];
+
+    /**
+     * @return HasMany<AttendancePhoto, $this>
+     */
+    public function photos(): HasMany
+    {
+        return $this->hasMany(AttendancePhoto::class)->orderBy('taken_at');
+    }
 
     /**
      * @return BelongsTo<Staff, $this>
