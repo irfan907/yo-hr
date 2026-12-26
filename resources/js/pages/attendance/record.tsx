@@ -229,7 +229,8 @@ export default function Record({
                             Kiosk photos
                         </h2>
                         <p className="mb-3 text-sm text-muted-foreground">
-                            Deleted when you finalise payroll for this day
+                            Deleted when you finalise payroll for this day, or
+                            after 90 days
                         </p>
                         <ul className="flex flex-wrap gap-4">
                             {photos.map((photo) => (

@@ -497,7 +497,8 @@ export default function Kiosk({ location }: { location: string | null }) {
                             <p className="text-sm text-muted-foreground">
                                 We take a photo when you clock in or out or take
                                 a break. Only your manager can see it, and it’s
-                                deleted after payroll is finalised.
+                                deleted after payroll is finalised, or after 90
+                                days.
                             </p>
                         )}
                     </div>
