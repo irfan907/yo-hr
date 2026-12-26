@@ -24,7 +24,13 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import { formatDay, formatMinutes, formatMoney } from '@/lib/format';
+import {
+    formatDay,
+    formatMinutes,
+    formatMoney,
+    formatShortDay,
+    formatTime,
+} from '@/lib/format';
 import { index } from '@/routes/staff';
 import { index as payTypesIndex } from '@/routes/pay-types';
 
@@ -49,6 +55,13 @@ type StaffMember = {
     is_active: boolean;
     location_ids: number[];
     current_pay_id: number | null;
+    future_shifts: {
+        id: number;
+        day: string;
+        start: string;
+        end: string;
+        location: string;
+    }[];
     pay_history: PayLine[];
 };
 
@@ -505,6 +518,32 @@ export default function StaffForm({
                                         : 'They can be given shifts again.'}
                                 </DialogDescription>
                             </DialogHeader>
+                            {staff.is_active &&
+                                staff.future_shifts.length > 0 && (
+                                    <div className="space-y-2 text-sm">
+                                        <p className="font-medium">
+                                            These future shifts will be removed:
+                                        </p>
+                                        <ul className="max-h-48 list-disc space-y-1 overflow-y-auto pl-5">
+                                            {staff.future_shifts.map(
+                                                (shift) => (
+                                                    <li key={shift.id}>
+                                                        {formatShortDay(
+                                                            shift.day,
+                                                        )}
+                                                        ,{' '}
+                                                        {formatTime(
+                                                            shift.start,
+                                                        )}{' '}
+                                                        –{' '}
+                                                        {formatTime(shift.end)}{' '}
+                                                        at {shift.location}
+                                                    </li>
+                                                ),
+                                            )}
+                                        </ul>
+                                    </div>
+                                )}
                             <Form
                                 {...StaffController.updateStatus.form(staff.id)}
                                 options={{ preserveScroll: true }}

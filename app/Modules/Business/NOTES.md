@@ -33,7 +33,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 
 ## Works with
 
-- Rota (step 5) must block deactivating a location with future shifts, and attendance (step 7) one with someone clocked in. Say what needs moving first.
+- Rota: a location with future shifts can't be deactivated, and the message lists them. Attendance (step 7) must also block one with someone clocked in.
 - Staff (step 3) are assigned to locations.
 - Attendance (from step 7) will read the three attendance settings.
 - The staff app (from step 4) will read the brand name, logo and colour.

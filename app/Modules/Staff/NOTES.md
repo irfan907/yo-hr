@@ -31,7 +31,7 @@ The owner sets up pay types and staff records, assigns people to locations and k
 ## Works with
 
 - Business: staff are assigned to locations.
-- Rota (step 5) must list future shifts before deactivating someone.
+- Rota: deactivating someone lists their future shifts, then removes them. A location can't be taken off someone with future shifts there.
 - Attendance (step 7) must block deactivating someone who is clocked in.
 - `ChangeLog::record()` is the one shared log. Attendance and Pay use it too.
 

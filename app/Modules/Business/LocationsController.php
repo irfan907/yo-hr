@@ -4,8 +4,11 @@ namespace App\Modules\Business;
 
 use App\Http\Controllers\Controller;
 use App\Models\Location;
+use App\Models\Shift;
+use App\Modules\Rota\RotaService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -35,9 +38,17 @@ class LocationsController extends Controller
         return $this->backToList('Location saved.');
     }
 
-    public function updateStatus(Request $request, Location $location): RedirectResponse
+    public function updateStatus(Request $request, Location $location, RotaService $rotaService): RedirectResponse
     {
         $validated = $request->validate(['is_active' => ['required', 'boolean']]);
+        $futureShifts = $rotaService->futureShifts(location: $location);
+
+        if (! $validated['is_active'] && $futureShifts->isNotEmpty()) {
+            throw ValidationException::withMessages(['is_active' => sprintf(
+                'Move or remove these future shifts first: %s.',
+                $futureShifts->map(fn (Shift $shift) => "{$shift->staff->name} on {$shift->day->format('D j M')}")->implode(', '),
+            )]);
+        }
 
         $location->update($validated);
 

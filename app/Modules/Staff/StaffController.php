@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Location;
 use App\Models\PayRate;
 use App\Models\PayType;
+use App\Models\Shift;
 use App\Models\Staff;
+use App\Modules\Rota\RotaService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -20,7 +22,7 @@ use Inertia\Response;
 
 class StaffController extends Controller
 {
-    public function __construct(private StaffService $staffService) {}
+    public function __construct(private StaffService $staffService, private RotaService $rotaService) {}
 
     public function index(Request $request): Response
     {
@@ -85,6 +87,13 @@ class StaffController extends Controller
                 'left_on' => $staff->left_on?->toDateString(),
                 'location_ids' => $staff->locations->pluck('id'),
                 'current_pay_id' => $staff->payRateOn(today())?->id,
+                'future_shifts' => $this->rotaService->futureShifts($staff)->map(fn (Shift $shift) => [
+                    'id' => $shift->id,
+                    'day' => $shift->day->toDateString(),
+                    'start' => $shift->starts_at->format('H:i'),
+                    'end' => $shift->ends_at->format('H:i'),
+                    'location' => $shift->location->name,
+                ]),
                 'pay_history' => $staff->payRates->reverse()->values()->map(fn (PayRate $rate) => [
                     ...$rate->only(['id', ...PayRate::PAY_FIELDS]),
                     'starts_on' => $rate->starts_on->toDateString(),
@@ -123,7 +132,13 @@ class StaffController extends Controller
     {
         $isActive = $request->validate(['is_active' => ['required', 'boolean']])['is_active'];
 
-        $staff->update(['is_active' => $isActive, 'left_on' => $isActive ? null : today()]);
+        DB::transaction(function () use ($staff, $isActive) {
+            if (! $isActive) {
+                $this->rotaService->removeFutureShifts($staff);
+            }
+
+            $staff->update(['is_active' => $isActive, 'left_on' => $isActive ? null : today()]);
+        });
         Inertia::flash('toast', ['type' => 'success', 'message' => $staff->is_active ? 'Staff member activated.' : 'Staff member deactivated.']);
 
         return to_route('staff.edit', $staff);
@@ -171,6 +186,14 @@ class StaffController extends Controller
 
         if (Location::query()->whereIn('id', $newIds)->where('is_active', false)->exists()) {
             throw ValidationException::withMessages(['location_ids' => 'An inactive location cannot be assigned.']);
+        }
+
+        $removedShift = $staff
+            ? $this->rotaService->futureShifts($staff)->first(fn (Shift $shift) => ! in_array($shift->location_id, $locationIds, true))
+            : null;
+
+        if ($removedShift) {
+            throw ValidationException::withMessages(['location_ids' => "There are future shifts at {$removedShift->location->name}. Move or remove them first."]);
         }
 
         unset($validated['location_ids']);

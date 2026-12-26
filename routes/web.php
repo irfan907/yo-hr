@@ -2,6 +2,7 @@
 
 use App\Modules\Business\BusinessSettingsController;
 use App\Modules\Business\LocationsController;
+use App\Modules\Rota\RotaController;
 use App\Modules\Staff\PayTypesController;
 use App\Modules\Staff\StaffController;
 use Illuminate\Support\Facades\Route;
@@ -34,6 +35,16 @@ Route::middleware('auth')->group(function () {
     Route::post('pay-types', [PayTypesController::class, 'store'])->name('pay-types.store');
     Route::put('pay-types/{payType}', [PayTypesController::class, 'update'])->name('pay-types.update');
     Route::patch('pay-types/{payType}/status', [PayTypesController::class, 'updateStatus'])->name('pay-types.status');
+});
+
+// Rota
+Route::middleware('auth')->group(function () {
+    Route::get('rota', [RotaController::class, 'index'])->name('rota.index');
+    Route::post('rota/copy', [RotaController::class, 'copyLastWeek'])->name('rota.copy');
+    Route::put('rota/off', [RotaController::class, 'updateOff'])->name('rota.off');
+    Route::post('shifts', [RotaController::class, 'store'])->name('shifts.store');
+    Route::put('shifts/{shift}', [RotaController::class, 'update'])->name('shifts.update');
+    Route::delete('shifts/{shift}', [RotaController::class, 'destroy'])->name('shifts.destroy');
 });
 
 require __DIR__.'/settings.php';
