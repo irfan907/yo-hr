@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\BusinessSetting;
+use App\Models\Location;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
@@ -135,3 +136,87 @@ test('setup creates one owner login only', function () {
     $this->artisan('owner:create')->assertFailed();
     expect(User::count())->toBe(1);
 });
+
+function validLocation(array $changes = []): array
+{
+    return [
+        'name' => 'High Street',
+        'address' => '1 High Street, London',
+        'latitude' => 51.5074,
+        'longitude' => -0.1278,
+        'clock_in_distance_metres' => 100,
+        ...$changes,
+    ];
+}
+
+test('guests cannot see or change locations', function () {
+    $location = Location::create(validLocation());
+
+    $this->get(route('locations.index'))->assertRedirect(route('login'));
+    $this->post(route('locations.store'), validLocation())->assertRedirect(route('login'));
+    $this->put(route('locations.update', $location), validLocation(['name' => 'Changed']))->assertRedirect(route('login'));
+    $this->patch(route('locations.status', $location), ['is_active' => false])->assertRedirect(route('login'));
+
+    expect(Location::count())->toBe(1)
+        ->and($location->refresh()->name)->toBe('High Street')
+        ->and($location->is_active)->toBeTrue();
+});
+
+test('the owner can add two locations and change one distance', function () {
+    $this->actingAs(User::factory()->create());
+
+    $this->post(route('locations.store'), validLocation())
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('locations.index'));
+    $this->post(route('locations.store'), validLocation(['name' => 'Station Road']));
+
+    $station = Location::firstWhere('name', 'Station Road');
+    $this->put(route('locations.update', $station), validLocation(['name' => 'Station Road', 'clock_in_distance_metres' => 250]))
+        ->assertSessionHasNoErrors();
+
+    expect($station->refresh()->clock_in_distance_metres)->toBe(250)
+        ->and(Location::firstWhere('name', 'High Street')->clock_in_distance_metres)->toBe(100);
+});
+
+test('a deactivated location is kept, listed last and can be activated again', function () {
+    $this->actingAs(User::factory()->create());
+    $location = Location::create(validLocation(['name' => 'A closed shop']));
+    Location::create(validLocation(['name' => 'Open shop']));
+
+    $this->patch(route('locations.status', $location), ['is_active' => '0'])->assertRedirect(route('locations.index'));
+
+    $this->get(route('locations.index'))->assertInertia(fn (Assert $page) => $page
+        ->component('business/locations')
+        ->has('locations', 2)
+        ->where('locations.0.name', 'Open shop')
+        ->where('locations.1.name', 'A closed shop')
+        ->where('locations.1.is_active', false));
+
+    $this->patch(route('locations.status', $location), ['is_active' => '1']);
+    expect($location->refresh()->is_active)->toBeTrue();
+});
+
+test('editing a location cannot change its status', function () {
+    $location = Location::create(validLocation());
+
+    $this->actingAs(User::factory()->create())
+        ->put(route('locations.update', $location), validLocation(['is_active' => '0']));
+
+    expect($location->refresh()->is_active)->toBeTrue();
+});
+
+test('wrong location details are refused', function (string $field, mixed $value) {
+    $this->actingAs(User::factory()->create())
+        ->post(route('locations.store'), validLocation([$field => $value]))
+        ->assertSessionHasErrors($field);
+
+    expect(Location::count())->toBe(0);
+})->with([
+    'no name' => ['name', ''],
+    'no address' => ['address', ''],
+    'no map point' => ['latitude', ''],
+    'latitude off the map' => ['latitude', 90.1],
+    'longitude off the map' => ['longitude', -180.1],
+    'distance too small' => ['clock_in_distance_metres', 9],
+    'distance too large' => ['clock_in_distance_metres', 5001],
+]);

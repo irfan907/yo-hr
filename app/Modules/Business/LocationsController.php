@@ -1,0 +1,69 @@
+<?php
+
+namespace App\Modules\Business;
+
+use App\Http\Controllers\Controller;
+use App\Models\Location;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class LocationsController extends Controller
+{
+    public function index(): Response
+    {
+        return Inertia::render('business/locations', [
+            'locations' => Location::query()
+                ->orderByDesc('is_active')
+                ->orderBy('name')
+                ->get(['id', 'name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres', 'is_active']),
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        Location::query()->create($this->validateLocation($request));
+
+        return $this->backToList('Location added.');
+    }
+
+    public function update(Request $request, Location $location): RedirectResponse
+    {
+        $location->update($this->validateLocation($request));
+
+        return $this->backToList('Location saved.');
+    }
+
+    public function updateStatus(Request $request, Location $location): RedirectResponse
+    {
+        $validated = $request->validate(['is_active' => ['required', 'boolean']]);
+
+        $location->update($validated);
+
+        return $this->backToList($location->is_active ? 'Location activated.' : 'Location deactivated.');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function validateLocation(Request $request): array
+    {
+        return $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'address' => ['required', 'string', 'max:255'],
+            'latitude' => ['required', 'numeric', 'between:-90,90'],
+            'longitude' => ['required', 'numeric', 'between:-180,180'],
+            'clock_in_distance_metres' => ['required', 'integer', 'between:10,5000'],
+        ], attributes: [
+            'clock_in_distance_metres' => 'clock-in distance',
+        ]);
+    }
+
+    private function backToList(string $message): RedirectResponse
+    {
+        Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
+
+        return to_route('locations.index');
+    }
+}

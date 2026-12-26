@@ -383,7 +383,7 @@ If a rule depends on something built later, add the rule in that later step. New
 - [ ] A wrong password is refused
 - [ ] Change the brand name and logo, and see them in the admin panel
 - [ ] Pick a light and a dark brand colour, and see readable text in the preview for both
-- [ ] **Step 1 approved**
+- [x] **Step 1 approved**
 
 ### Step 2: Locations
 
