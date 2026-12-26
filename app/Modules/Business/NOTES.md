@@ -23,7 +23,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 ## Files
 
 - BusinessSettingsController.php: the brand and attendance settings screen
-- LocationsController.php: the locations screen
+- LocationsController.php: the locations screen, which also lists kiosks (rules in Attendance)
 - BackupService.php: backs up and restores, used by the commands in app/Console/Commands
 - TestTools.php, TestToolsController.php: pretend another time or place on a test copy
 - Models: BusinessSetting, Location

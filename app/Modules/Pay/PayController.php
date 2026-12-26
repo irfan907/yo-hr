@@ -7,6 +7,7 @@ use App\Models\AttendanceRecord;
 use App\Models\BusinessSetting;
 use App\Models\Staff;
 use App\Modules\Attendance\AttendanceService;
+use App\Modules\Attendance\KioskService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -35,6 +36,8 @@ class PayController extends Controller
                 'next' => ($isMonth ? $from->addMonth() : $from->addWeek())->toDateString(),
             ],
             ...$this->payService->totals($from, $to, $isMonth),
+            'has_ended' => $to->lt(today()),
+            'finalised_on' => $this->payService->findFinalised($from, $to)?->finalised_at->toDateString(),
         ]);
     }
 
@@ -47,6 +50,20 @@ class PayController extends Controller
         $monday = CarbonImmutable::parse($validated['week'])->startOfWeek(CarbonImmutable::MONDAY);
         $this->payService->approveOvertime($staff, $monday, (int) $validated['minutes']);
         Inertia::flash('toast', ['type' => 'success', 'message' => $validated['minutes'] ? 'Overtime approved.' : 'No overtime approved.']);
+
+        return back();
+    }
+
+    /**
+     * The owner has finished paying this week or month, so its photos are no longer needed.
+     */
+    public function finalise(Request $request, KioskService $kioskService): RedirectResponse
+    {
+        [$from, $to, $isMonth] = $this->period($request);
+        $this->payService->refuseIfNotReady($from, $to, $isMonth);
+        $deleted = $kioskService->deletePhotos($from, $to);
+        $this->payService->finalise($from, $to, $deleted);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Payroll finalised. '.($deleted === 1 ? '1 photo' : "{$deleted} photos").' deleted.']);
 
         return back();
     }

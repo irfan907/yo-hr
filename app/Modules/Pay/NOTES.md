@@ -29,6 +29,12 @@ Works out counted hours, weekly overtime and gross pay. The owner sees them unde
 - It belongs to the month containing that week's Sunday, at the overtime rate in force that week.
 - If the pay type changed partway through the week, the owner enters the overtime.
 
+## Finalising
+
+- The owner finalises a week or month once it is over and nothing is left out of its totals.
+- It deletes the kiosk photos of every record in those days, for good, and is saved in the change log.
+- It doesn't lock anything. A record can still be reopened with a reason.
+
 ## Export
 
 - An Excel file for the week or month on screen, using the same totals.
@@ -42,13 +48,14 @@ Works out counted hours, weekly overtime and gross pay. The owner sees them unde
 - PayController.php: the Hours and pay page and its export
 - Spreadsheet.php: writes the Excel file
 - PayService.php: every calculation above
-- Models: OvertimeApproval, PartMonthSalary
+- Models: OvertimeApproval, PartMonthSalary, FinalisedPayroll
 - Page: resources/js/pages/pay/index.tsx
 - Tests: tests/Feature/PayTest.php, with the build plan's eight worked examples
 
 ## Works with
 
 - Attendance shows counted hours in its list, on each record and in My hours. My hours also shows overtime, without pay.
+- Attendance deletes the photos (`KioskService::deletePhotos()`).
 - Staff holds the pay history and paid break minutes.
 
 ## Decisions

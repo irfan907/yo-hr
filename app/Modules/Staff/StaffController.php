@@ -88,6 +88,7 @@ class StaffController extends Controller
                 'start_date' => $staff->start_date->toDateString(),
                 'left_on' => $staff->left_on?->toDateString(),
                 'invite_status' => $staff->inviteStatus()->value,
+                'has_kiosk_pin' => $staff->kiosk_pin_hash !== null,
                 'location_ids' => $staff->locations->pluck('id'),
                 'current_pay_id' => $staff->payRateOn(today())?->id,
                 'future_shifts' => $this->rotaService->futureShifts($staff)->map(fn (Shift $shift) => [
@@ -138,6 +139,21 @@ class StaffController extends Controller
         return to_route('staff.edit', $staff);
     }
 
+    public function createPin(Staff $staff): RedirectResponse
+    {
+        Inertia::flash('kioskPin', $this->loginService->createPin($staff));
+
+        return to_route('staff.edit', $staff);
+    }
+
+    public function removePin(Staff $staff): RedirectResponse
+    {
+        $this->loginService->removePin($staff);
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'PIN removed.']);
+
+        return to_route('staff.edit', $staff);
+    }
+
     public function updateStatus(Request $request, Staff $staff): RedirectResponse
     {
         $isActive = $request->validate(['is_active' => ['required', 'boolean']])['is_active'];
@@ -150,6 +166,7 @@ class StaffController extends Controller
             if (! $isActive) {
                 $this->rotaService->removeFutureShifts($staff);
                 $this->loginService->endAccess($staff);
+                $this->loginService->removePin($staff);
             }
 
             $staff->update(['is_active' => $isActive, 'left_on' => $isActive ? null : today()]);

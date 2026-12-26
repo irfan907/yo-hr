@@ -22,7 +22,12 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import { formatMinutes, formatMoney, formatShortDay } from '@/lib/format';
+import {
+    formatDay,
+    formatMinutes,
+    formatMoney,
+    formatShortDay,
+} from '@/lib/format';
 import { index as attendance } from '@/routes/attendance';
 import { exportMethod as exportPay, index } from '@/routes/pay';
 import { show as showRecord } from '@/routes/records';
@@ -71,6 +76,8 @@ type Props = {
     part_months: PartMonth[];
     warnings: { staff: string; message: string; record_id: number | null }[];
     total_pence: number;
+    has_ended: boolean;
+    finalised_on: string | null;
 };
 
 function OvertimeRow({ week }: { week: OvertimeWeek }) {
@@ -236,11 +243,15 @@ export default function Pay({
     part_months: partMonths,
     warnings,
     total_pence: total,
+    has_ended: hasEnded,
+    finalised_on: finalisedOn,
 }: Props) {
     const { currency } = usePage().props;
     const money = (pence: number) => formatMoney(pence, currency);
     const isMonth = period.type === 'month';
     const [isExporting, setIsExporting] = useState(false);
+    const [isFinalising, setIsFinalising] = useState(false);
+    const [finaliseError, setFinaliseError] = useState<string>();
     const exportUrl = exportPay({
         query: { period: period.type, date: period.from },
     }).url;
@@ -482,6 +493,33 @@ export default function Pay({
                                 </p>
                             )}
                     </section>
+
+                    <section aria-labelledby="finalise">
+                        <h2
+                            id="finalise"
+                            className="mb-1 text-base font-medium"
+                        >
+                            Finalise payroll
+                        </h2>
+                        <p className="mb-3 text-muted-foreground">
+                            {finalisedOn
+                                ? `Finalised on ${formatDay(finalisedOn)}. Its kiosk photos are deleted.`
+                                : !hasEnded
+                                  ? `You can do this once the ${period.type} is over.`
+                                  : warnings.length > 0
+                                    ? 'Sort out everything left out of these totals first.'
+                                    : `Do this once everyone is paid. It deletes this ${period.type}’s kiosk photos.`}
+                        </p>
+                        {!finalisedOn && (
+                            <Button
+                                variant="outline"
+                                disabled={!hasEnded || warnings.length > 0}
+                                onClick={() => setIsFinalising(true)}
+                            >
+                                Finalise payroll
+                            </Button>
+                        )}
+                    </section>
                 </div>
             </div>
 
@@ -514,6 +552,48 @@ export default function Pay({
                         </Button>
                         <Button asChild onClick={() => setIsExporting(false)}>
                             <a href={exportUrl}>Export anyway</a>
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog open={isFinalising} onOpenChange={setIsFinalising}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>
+                            Finalise payroll for this {period.type}?
+                        </DialogTitle>
+                        <DialogDescription>
+                            Every kiosk photo from this {period.type} is deleted
+                            for good. Hours and pay stay as they are.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <InputError message={finaliseError} />
+                    <DialogFooter>
+                        <Button
+                            variant="outline"
+                            onClick={() => setIsFinalising(false)}
+                        >
+                            Go back
+                        </Button>
+                        <Button
+                            onClick={() =>
+                                router.post(
+                                    PayController.finalise().url,
+                                    {
+                                        period: period.type,
+                                        date: period.from,
+                                    },
+                                    {
+                                        preserveScroll: true,
+                                        onSuccess: () => setIsFinalising(false),
+                                        onError: (errors) =>
+                                            setFinaliseError(errors.finalise),
+                                    },
+                                )
+                            }
+                        >
+                            Finalise and delete photos
                         </Button>
                     </DialogFooter>
                 </DialogContent>

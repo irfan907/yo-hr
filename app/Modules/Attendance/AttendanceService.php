@@ -6,6 +6,7 @@ use App\Enums\AttendanceFlag;
 use App\Enums\RecordStatus;
 use App\Enums\RequestStatus;
 use App\Models\AttendanceBreak;
+use App\Models\AttendancePhoto;
 use App\Models\AttendanceRecord;
 use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
@@ -249,6 +250,11 @@ class AttendanceService
             'requests' => $this->openRequests(null)->where('record.id', $record->id)->values(),
             'history' => $this->history($record),
             'approvalProblem' => $this->approvalProblem($record),
+            'photos' => $record->photos->map(fn (AttendancePhoto $photo) => [
+                'id' => $photo->id,
+                'label' => $photo->action->label(),
+                'time' => $photo->taken_at->format('H:i'),
+            ]),
         ];
     }
 

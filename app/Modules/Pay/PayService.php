@@ -6,6 +6,7 @@ use App\Enums\PayKind;
 use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
 use App\Models\ChangeLog;
+use App\Models\FinalisedPayroll;
 use App\Models\OvertimeApproval;
 use App\Models\PartMonthSalary;
 use App\Models\PayRate;
@@ -193,6 +194,34 @@ class PayService
             'warnings' => $warnings,
             'total_pence' => array_sum(array_column($rows, 'total_pence')),
         ];
+    }
+
+    public function findFinalised(CarbonImmutable $from, CarbonImmutable $to): ?FinalisedPayroll
+    {
+        return FinalisedPayroll::query()->whereDate('starts_on', $from)->whereDate('ends_on', $to)->first();
+    }
+
+    /**
+     * Payroll can be finalised once the period is over and nothing is left out of its totals.
+     */
+    public function refuseIfNotReady(CarbonImmutable $from, CarbonImmutable $to, bool $isMonth): void
+    {
+        $problem = match (true) {
+            $to->gte(today()) => 'This period hasn’t finished yet.',
+            $this->totals($from, $to, $isMonth)['warnings'] !== [] => 'Something is still left out of these totals. Sort that out first.',
+            default => null,
+        };
+
+        if ($problem) {
+            throw ValidationException::withMessages(['finalise' => $problem]);
+        }
+    }
+
+    public function finalise(CarbonImmutable $from, CarbonImmutable $to, int $photosDeleted): void
+    {
+        $payroll = $this->findFinalised($from, $to) ?? new FinalisedPayroll(['starts_on' => $from, 'ends_on' => $to]);
+        $payroll->fill(['finalised_at' => now()])->save();
+        ChangeLog::record($payroll, 'payroll finalised', null, ['photos_deleted' => $photosDeleted]);
     }
 
     /**

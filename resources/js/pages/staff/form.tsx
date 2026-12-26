@@ -55,6 +55,7 @@ type StaffMember = {
     left_on: string | null;
     invite_status: string;
     is_active: boolean;
+    has_kiosk_pin: boolean;
     location_ids: number[];
     current_pay_id: number | null;
     future_shifts: {
@@ -341,6 +342,81 @@ function AppInvite({ staff }: { staff: StaffMember }) {
     );
 }
 
+/** Having a PIN is what lets someone use a kiosk. */
+function KioskPin({ staff }: { staff: StaffMember }) {
+    const [pin, setPin] = useState<string | null>(null);
+    const [isSaving, setIsSaving] = useState(false);
+    const options = {
+        preserveScroll: true,
+        onStart: () => setIsSaving(true),
+        onFinish: () => setIsSaving(false),
+    };
+
+    const create = () =>
+        router.post(
+            StaffController.createPin(staff.id).url,
+            {},
+            {
+                ...options,
+                onFlash: (flash) =>
+                    flash.kioskPin && setPin(flash.kioskPin as string),
+            },
+        );
+
+    const remove = () =>
+        router.delete(StaffController.removePin(staff.id).url, {
+            ...options,
+            onSuccess: () => setPin(null),
+        });
+
+    return (
+        <section className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+                <Heading
+                    variant="small"
+                    title="Kiosk"
+                    description={
+                        staff.has_kiosk_pin
+                            ? 'Can clock in on a work tablet with a PIN'
+                            : 'Can’t use a work tablet without a PIN'
+                    }
+                />
+                <div className="flex gap-2">
+                    <Button
+                        variant="outline"
+                        onClick={create}
+                        disabled={isSaving}
+                    >
+                        {staff.has_kiosk_pin
+                            ? 'Create a new PIN'
+                            : 'Create PIN'}
+                    </Button>
+                    {staff.has_kiosk_pin && (
+                        <Button
+                            variant="outline"
+                            onClick={remove}
+                            disabled={isSaving}
+                        >
+                            Remove PIN
+                        </Button>
+                    )}
+                </div>
+            </div>
+            {pin && (
+                <p className="rounded-lg border p-4 text-sm">
+                    Give {staff.name} this PIN. It’s only shown now:{' '}
+                    <span
+                        data-test="kiosk-pin"
+                        className="font-mono text-lg font-medium tracking-widest"
+                    >
+                        {pin}
+                    </span>
+                </p>
+            )}
+        </section>
+    );
+}
+
 function PayHistory({
     staff,
     onChange,
@@ -495,6 +571,7 @@ export default function StaffForm({
                 </Form>
 
                 {staff && <AppInvite staff={staff} />}
+                {staff?.is_active && <KioskPin staff={staff} />}
 
                 {staff && (
                     <PayHistory
