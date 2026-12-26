@@ -3,6 +3,7 @@
 namespace App\Modules\Staff;
 
 use App\Http\Controllers\Controller;
+use App\Models\AttendanceRecord;
 use App\Models\Location;
 use App\Models\PayRate;
 use App\Models\PayType;
@@ -140,6 +141,10 @@ class StaffController extends Controller
     public function updateStatus(Request $request, Staff $staff): RedirectResponse
     {
         $isActive = $request->validate(['is_active' => ['required', 'boolean']])['is_active'];
+
+        if (! $isActive && AttendanceRecord::query()->where('staff_id', $staff->id)->where('is_open', true)->exists()) {
+            throw ValidationException::withMessages(['is_active' => "{$staff->name} is clocked in. Their record must be closed first."]);
+        }
 
         DB::transaction(function () use ($staff, $isActive) {
             if (! $isActive) {

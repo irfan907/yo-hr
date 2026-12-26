@@ -29,7 +29,7 @@ class RotaController extends Controller
         $monday = CarbonImmutable::parse($filters['week'] ?? today())->startOfWeek(CarbonImmutable::MONDAY);
         $locationId = isset($filters['location']) ? (int) $filters['location'] : null;
 
-        $shifts = Shift::query()->inWeek($monday)->with('staff.payRates.payType.paidBreakRules')->orderBy('starts_at')->get();
+        $shifts = Shift::query()->inWeek($monday)->with(['staff.payRates.payType.paidBreakRules', 'attendanceRecord'])->orderBy('starts_at')->get();
         $shiftsShown = $locationId ? $shifts->where('location_id', $locationId) : $shifts;
 
         $staff = Staff::query()
@@ -84,6 +84,7 @@ class RotaController extends Controller
                 'start' => $shift->starts_at->format('H:i'),
                 'end' => $shift->ends_at->format('H:i'),
                 'is_overnight' => $shift->isOvernight(),
+                'has_clocked_in' => $shift->attendanceRecord !== null,
                 'is_draft' => $shift->published_at === null,
             ]),
         ]);

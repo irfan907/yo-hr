@@ -1,5 +1,12 @@
-import { Link } from '@inertiajs/react';
-import { Banknote, CalendarDays, MapPin, Settings, Users } from 'lucide-react';
+import { Link, usePage } from '@inertiajs/react';
+import {
+    Banknote,
+    CalendarDays,
+    FlaskConical,
+    MapPin,
+    Settings,
+    Users,
+} from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
@@ -17,6 +24,7 @@ import { index as locations } from '@/routes/locations';
 import { index as payTypes } from '@/routes/pay-types';
 import { index as rota } from '@/routes/rota';
 import { index as staff } from '@/routes/staff';
+import { edit as testTools } from '@/routes/test-tools';
 import type { NavItem } from '@/types';
 
 const mainNavItems: NavItem[] = [
@@ -47,7 +55,15 @@ const mainNavItems: NavItem[] = [
     },
 ];
 
+const testToolsItem: NavItem = {
+    title: 'Test tools',
+    href: testTools(),
+    icon: FlaskConical,
+};
+
 export function AppSidebar() {
+    const { hasTestTools } = usePage().props;
+
     return (
         <Sidebar collapsible="icon" variant="inset">
             <SidebarHeader>
@@ -63,7 +79,13 @@ export function AppSidebar() {
             </SidebarHeader>
 
             <SidebarContent>
-                <NavMain items={mainNavItems} />
+                <NavMain
+                    items={
+                        hasTestTools
+                            ? [...mainNavItems, testToolsItem]
+                            : mainNavItems
+                    }
+                />
             </SidebarContent>
 
             <SidebarFooter>

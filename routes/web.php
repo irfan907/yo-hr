@@ -2,6 +2,7 @@
 
 use App\Modules\Business\BusinessSettingsController;
 use App\Modules\Business\LocationsController;
+use App\Modules\Business\TestToolsController;
 use App\Modules\Rota\RotaController;
 use App\Modules\Staff\PayTypesController;
 use App\Modules\Staff\StaffController;
@@ -20,6 +21,11 @@ Route::middleware('auth')->group(function () {
     Route::post('locations', [LocationsController::class, 'store'])->name('locations.store');
     Route::put('locations/{location}', [LocationsController::class, 'update'])->name('locations.update');
     Route::patch('locations/{location}/status', [LocationsController::class, 'updateStatus'])->name('locations.status');
+
+    // Only on test copies. In production these answer "not found".
+    Route::get('test-tools', [TestToolsController::class, 'edit'])->name('test-tools.edit');
+    Route::put('test-tools/time', [TestToolsController::class, 'updateTime'])->name('test-tools.time');
+    Route::put('test-tools/place', [TestToolsController::class, 'updatePlace'])->name('test-tools.place');
 });
 
 // Staff

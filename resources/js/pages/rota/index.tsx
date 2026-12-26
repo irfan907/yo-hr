@@ -51,6 +51,7 @@ export type Shift = {
     end: string;
     is_overnight: boolean;
     is_draft: boolean;
+    has_clocked_in: boolean;
     planned_break_minutes: number;
     note: string | null;
 };

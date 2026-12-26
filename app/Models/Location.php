@@ -21,6 +21,20 @@ class Location extends Model
     protected $attributes = ['is_active' => true, 'clock_in_distance_metres' => 100];
 
     /**
+     * Straight-line metres to a point, using the haversine formula.
+     */
+    public function distanceTo(float $latitude, float $longitude): int
+    {
+        $earthRadiusMetres = 6_371_000;
+        $halfLatitude = deg2rad($latitude - $this->latitude) / 2;
+        $halfLongitude = deg2rad($longitude - $this->longitude) / 2;
+
+        $a = sin($halfLatitude) ** 2 + cos(deg2rad($this->latitude)) * cos(deg2rad($latitude)) * sin($halfLongitude) ** 2;
+
+        return (int) round(2 * $earthRadiusMetres * asin(sqrt($a)));
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

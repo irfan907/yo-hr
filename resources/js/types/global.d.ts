@@ -12,6 +12,7 @@ declare module '@inertiajs/core' {
             brand: { name: string; logoUrl: string | null };
             currency: string;
             auth: Auth;
+            hasTestTools: boolean;
             sidebarOpen: boolean;
             [key: string]: unknown;
         };
