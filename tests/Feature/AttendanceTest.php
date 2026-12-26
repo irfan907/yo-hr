@@ -83,3 +83,37 @@ test('guests cannot open attendance', function () {
     auth()->logout();
     $this->get(route('attendance.index'))->assertRedirect(route('login'));
 });
+
+test('today groups everyone by what they are doing', function () {
+    [$onTime, $onBreak, $late, $absent, $later, $draft, $missed] = array_map(fn (string $name) => makeStaff($name), ['On Time', 'On Break', 'Is Late', 'Not Here', 'Due Later', 'Draft Only', 'Forgot It']);
+    $day = '2026-12-30';
+    makeRecord(makeShift($onTime, "{$day} 09:00", "{$day} 17:00"), "{$day} 09:00", null);
+    makeRecord(makeShift($onBreak, "{$day} 09:00", "{$day} 17:00"), "{$day} 09:00", null)->breaks()->create(['is_open' => true, 'started_at' => "{$day} 11:50"]);
+    makeShift($late, "{$day} 11:54", "{$day} 17:00");
+    makeShift($absent, "{$day} 06:00", "{$day} 11:00");
+    makeShift($later, "{$day} 11:55", "{$day} 17:00");
+    makeShift($draft, "{$day} 13:00", "{$day} 17:00", ['published_at' => null]);
+    makeShift($later, '2026-12-31 09:00', '2026-12-31 17:00');
+    makeRecord(makeShift($missed), '2026-12-29 09:00', null);
+
+    $this->get(route('home'))->assertOk()->assertInertia(fn (Assert $page) => $page
+        ->component('attendance/today')
+        ->has('groups.working', 1)->where('groups.working.0.staff', 'On Time')
+        ->has('groups.on_break', 1)->where('groups.on_break.0.staff', 'On Break')
+        ->has('groups.late', 1)->where('groups.late.0.staff', 'Is Late')
+        ->has('groups.not_arrived', 1)->where('groups.not_arrived.0.staff', 'Not Here')
+        ->has('groups.due_later', 1)->where('groups.due_later.0.staff', 'Due Later')
+        ->has('toCheck', 1)->where('toCheck.0.staff', 'Forgot It'));
+});
+
+test('a night shift from yesterday stays on today after midnight', function () {
+    $shift = makeShift($this->sam, '2026-12-30 22:00', '2026-12-31 06:00');
+    $other = makeLocation('Station Road');
+    $this->travelTo('2026-12-31 00:30');
+    $this->get(route('home'))->assertInertia(fn (Assert $page) => $page->has('groups.late', 1));
+
+    makeRecord($shift, '2026-12-30 22:00', null);
+    $this->travelTo('2026-12-31 05:00');
+    $this->get(route('home'))->assertInertia(fn (Assert $page) => $page->has('groups.working', 1)->has('toCheck', 0));
+    $this->get(route('home', ['location' => $other->id]))->assertInertia(fn (Assert $page) => $page->has('groups.working', 0));
+});

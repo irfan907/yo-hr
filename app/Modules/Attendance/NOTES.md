@@ -39,15 +39,24 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Absent: a published shift finished with no clock-in. It has no record, only a row in the list.
 - Seconds are ignored everywhere.
 
+### Today
+
+- The first screen after login. It refreshes every 30 seconds.
+- Working and On break: open records, including last night's shifts that are still running.
+- Late: more than 5 minutes past the start (a setting) with no clock-in, while the shift is still running.
+- Not arrived: a shift that finished today with no clock-in.
+- Due later: everything else today with no clock-in yet.
+- To check: every flagged record that is finished or incomplete, oldest first. Absences are only in Attendance.
+
 ## Files
 
 - ClockAppController.php: Home, clock in and clock out for the app
 - ClockService.php: the rules for the app
-- AttendanceController.php: the owner's Attendance screen
-- AttendanceService.php: flags, statuses and the list
+- AttendanceController.php: the owner's Today and Attendance screens
+- AttendanceService.php: flags, statuses, Today and the list
 - app/Enums: AttendanceFlag, RecordStatus
 - Models: AttendanceRecord, AttendanceBreak
-- Page: resources/js/pages/attendance/index.tsx
+- Pages: resources/js/pages/attendance (today, index)
 - Tests: tests/Feature/ClockTest.php (app), tests/Feature/AttendanceTest.php (owner)
 
 ## App routes
