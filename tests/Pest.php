@@ -1,13 +1,16 @@
 <?php
 
 use App\Enums\PayKind;
+use App\Models\AttendanceRecord;
 use App\Models\Location;
 use App\Models\PayType;
+use App\Models\Shift;
 use App\Models\Staff;
 use App\Modules\Staff\StaffService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 /*
@@ -87,4 +90,58 @@ function makeStaff(string $name = 'Sam Shaw', array $pay = [], ?Location $locati
             ...$pay,
         ],
     );
+}
+
+function makeShift(Staff $staff, string $start = '2026-12-29 09:00', string $end = '2026-12-29 17:00', array $changes = []): Shift
+{
+    return Shift::query()->create([
+        'staff_id' => $staff->id,
+        'location_id' => $staff->locations->first()->id,
+        'day' => substr($start, 0, 10),
+        'starts_at' => $start,
+        'ends_at' => $end,
+        'planned_break_minutes' => 30,
+        'published_at' => now(),
+        ...$changes,
+    ]);
+}
+
+/** One degree of latitude is about 111,195 metres. */
+function clock(string $action, Staff $staff, int $metresAway = 0, array $changes = [], ?Location $at = null): TestResponse
+{
+    $location = $at ?? $staff->locations->first();
+
+    return test()->actingAs($staff, 'staff')->postJson("/api/{$action}", [
+        'latitude' => $location->latitude + $metresAway / 111195,
+        'longitude' => $location->longitude,
+        'accuracy' => 10,
+        ...$changes,
+    ]);
+}
+
+/**
+ * A record made directly, for testing what the owner sees.
+ *
+ * @param  list<array{string, string}>  $breaks  start and end times
+ */
+function makeRecord(Shift|Staff $for, string $clockedIn, ?string $clockedOut, array $breaks = [], array $changes = []): AttendanceRecord
+{
+    $shift = $for instanceof Shift ? $for : null;
+    $staff = $shift->staff ?? $for;
+    $record = AttendanceRecord::query()->create([
+        'staff_id' => $staff->id,
+        'location_id' => $shift->location_id ?? $staff->locations->first()->id,
+        'shift_id' => $shift?->id,
+        'day' => $shift->day ?? substr($clockedIn, 0, 10),
+        'is_open' => $clockedOut === null ? true : null,
+        'clocked_in_at' => $clockedIn,
+        'clocked_out_at' => $clockedOut,
+        ...$changes,
+    ]);
+
+    foreach ($breaks as [$start, $end]) {
+        $record->breaks()->create(['started_at' => $start, 'ended_at' => $end]);
+    }
+
+    return $record;
 }

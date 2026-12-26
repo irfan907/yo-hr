@@ -23,5 +23,7 @@ Route::middleware('auth:staff')->group(function () {
     Route::get('home', [ClockAppController::class, 'show']);
     Route::post('clock-in', [ClockAppController::class, 'clockIn']);
     Route::post('clock-out', [ClockAppController::class, 'clockOut']);
+    Route::post('break/start', [ClockAppController::class, 'startBreak']);
+    Route::post('break/end', [ClockAppController::class, 'endBreak']);
     Route::get('rota', [RotaAppController::class, 'index']);
 });
