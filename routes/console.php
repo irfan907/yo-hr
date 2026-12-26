@@ -1,0 +1,44 @@
+<?php
+
+use App\Models\User;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password;
+
+use function Laravel\Prompts\password;
+use function Laravel\Prompts\text;
+
+Artisan::command('owner:create', function () {
+    if (User::query()->exists()) {
+        $this->error('An owner login already exists.');
+
+        return 1;
+    }
+
+    $owner = [
+        'name' => text('Your name', required: true),
+        'email' => Str::lower(text('Email address', required: true)),
+        'password' => password('Password', required: true),
+    ];
+
+    $validator = Validator::make($owner, [
+        'name' => ['required', 'string', 'max:255'],
+        'email' => ['required', 'email', 'max:255'],
+        'password' => ['required', Password::default()],
+    ]);
+
+    if ($validator->fails()) {
+        foreach ($validator->errors()->all() as $message) {
+            $this->error($message);
+        }
+
+        return 1;
+    }
+
+    User::query()->create($owner);
+
+    $this->info('Owner login created. Sign in at '.route('login'));
+
+    return 0;
+})->purpose('Create the first owner login');

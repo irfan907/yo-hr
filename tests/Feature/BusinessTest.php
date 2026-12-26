@@ -1,0 +1,137 @@
+<?php
+
+use App\Models\BusinessSetting;
+use App\Models\User;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
+
+function validBusinessSettings(array $changes = []): array
+{
+    return [
+        'brand_name' => 'Corner Cafe',
+        'brand_colour' => '#fde047',
+        'currency' => 'EUR',
+        'late_after_minutes' => 10,
+        'earliest_clock_in_minutes' => 20,
+        'missed_clock_out_minutes' => 90,
+        ...$changes,
+    ];
+}
+
+test('guests cannot see or change the settings', function () {
+    $this->get(route('home'))->assertRedirect('/settings/business');
+    $this->get(route('business-settings.edit'))->assertRedirect(route('login'));
+    $this->put(route('business-settings.update'), validBusinessSettings())->assertRedirect(route('login'));
+
+    expect(BusinessSetting::count())->toBe(0);
+});
+
+test('there is no public sign-up', function () {
+    $this->get('/register')->assertNotFound();
+    $this->post('/register')->assertNotFound();
+});
+
+test('settings start with the values in the build plan', function () {
+    $this->actingAs(User::factory()->create())
+        ->get(route('business-settings.edit'))
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('business/settings')
+            ->where('settings.currency', 'GBP')
+            ->where('settings.late_after_minutes', 5)
+            ->where('settings.earliest_clock_in_minutes', 15)
+            ->where('settings.missed_clock_out_minutes', 120));
+});
+
+test('the owner can change the settings and there is only ever one row', function () {
+    $this->actingAs(User::factory()->create());
+
+    $this->put(route('business-settings.update'), validBusinessSettings(['brand_name' => 'First name']));
+    $this->put(route('business-settings.update'), validBusinessSettings())
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('business-settings.edit'));
+
+    expect(BusinessSetting::count())->toBe(1);
+    $this->assertDatabaseHas('business_settings', validBusinessSettings());
+});
+
+test('the brand name and logo are shown on every page, including login', function () {
+    Storage::fake('public');
+
+    $this->actingAs(User::factory()->create())
+        ->put(route('business-settings.update'), validBusinessSettings(['logo' => UploadedFile::fake()->image('logo.png')]));
+    $this->post(route('logout'));
+
+    $this->get(route('login'))->assertInertia(fn (Assert $page) => $page
+        ->where('brand.name', 'Corner Cafe')
+        ->where('brand.logoUrl', BusinessSetting::current()->logoUrl()));
+});
+
+test('a new logo replaces the old file, and saving without one keeps it', function () {
+    Storage::fake('public');
+    $this->actingAs(User::factory()->create());
+
+    $this->put(route('business-settings.update'), validBusinessSettings(['logo' => UploadedFile::fake()->image('old.png')]));
+    $oldPath = BusinessSetting::current()->logo_path;
+
+    $this->put(route('business-settings.update'), validBusinessSettings());
+    expect(BusinessSetting::current()->logo_path)->toBe($oldPath);
+    Storage::disk('public')->assertExists($oldPath);
+
+    $this->put(route('business-settings.update'), validBusinessSettings(['logo' => UploadedFile::fake()->image('new.png')]));
+    Storage::disk('public')->assertMissing($oldPath);
+    Storage::disk('public')->assertExists(BusinessSetting::current()->logo_path);
+});
+
+test('the owner can remove the logo, but a new logo wins if both are sent', function () {
+    Storage::fake('public');
+    $this->actingAs(User::factory()->create());
+
+    $this->put(route('business-settings.update'), validBusinessSettings(['logo' => UploadedFile::fake()->image('old.png')]));
+    $oldPath = BusinessSetting::current()->logo_path;
+
+    $this->put(route('business-settings.update'), validBusinessSettings(['remove_logo' => '1']))
+        ->assertSessionHasNoErrors();
+    expect(BusinessSetting::current()->logo_path)->toBeNull();
+    Storage::disk('public')->assertMissing($oldPath);
+
+    $this->put(route('business-settings.update'), validBusinessSettings([
+        'remove_logo' => '1',
+        'logo' => UploadedFile::fake()->image('new.png'),
+    ]));
+    Storage::disk('public')->assertExists(BusinessSetting::current()->logo_path);
+});
+
+test('wrong settings are refused', function (string $field, mixed $value) {
+    $this->actingAs(User::factory()->create())
+        ->put(route('business-settings.update'), validBusinessSettings([$field => $value]))
+        ->assertSessionHasErrors($field);
+
+    expect(BusinessSetting::count())->toBe(0);
+})->with([
+    'no brand name' => ['brand_name', ''],
+    'colour name' => ['brand_colour', 'red'],
+    'short colour code' => ['brand_colour', '#fff'],
+    'unknown currency' => ['currency', 'XYZ'],
+    'negative minutes' => ['late_after_minutes', -1],
+    'part minutes' => ['earliest_clock_in_minutes', 1.5],
+    'no missed clock-out time' => ['missed_clock_out_minutes', 0],
+    'svg logo' => fn () => ['logo', UploadedFile::fake()->createWithContent('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>')],
+    'logo too large' => fn () => ['logo', UploadedFile::fake()->image('logo.png')->size(1025)],
+]);
+
+test('setup creates one owner login only', function () {
+    $this->artisan('owner:create')
+        ->expectsQuestion('Your name', 'Olivia Owner')
+        ->expectsQuestion('Email address', 'Olivia@Example.com')
+        ->expectsQuestion('Password', 'a-long-password')
+        ->assertSuccessful();
+
+    $owner = User::sole();
+    expect($owner->email)->toBe('olivia@example.com')
+        ->and(Hash::check('a-long-password', $owner->password))->toBeTrue();
+
+    $this->artisan('owner:create')->assertFailed();
+    expect(User::count())->toBe(1);
+});
