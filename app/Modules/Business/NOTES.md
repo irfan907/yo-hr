@@ -46,6 +46,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 - Pretend time moves the server's clock for every admin page and app request. Logins keep the real time.
 - Notifications are also written to storage/logs/laravel.log, so they can be checked without a phone.
 - Pretend place replaces where every phone says it is.
+- `php artisan db:seed` adds made-up locations, staff, rota, attendance and requests around today's date, and prints each person's kiosk PIN. It keeps what is already there, adds the data only once, and refuses in production. Everything is in database/seeders/DatabaseSeeder.php, tested in tests/Feature/SeederTest.php.
 
 ## Backups
 
