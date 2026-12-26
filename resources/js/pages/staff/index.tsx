@@ -23,6 +23,7 @@ type Props = {
         is_active: boolean;
         locations: string[];
         pay_type: string | null;
+        invite_status: string;
     }[];
     locations: { id: number; name: string }[];
     filters: Filters;
@@ -161,7 +162,8 @@ export default function StaffIndex({
                                                 </span>
                                             </span>
                                             <span className="text-sm text-muted-foreground">
-                                                {person.pay_type}
+                                                {person.pay_type} ·{' '}
+                                                {person.invite_status}
                                             </span>
                                         </Link>
                                     </li>

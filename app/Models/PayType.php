@@ -20,6 +20,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Fillable(['name', 'kind', 'is_active'])]
 class PayType extends Model
 {
+    /** @var array<string, mixed> */
+    protected $attributes = ['is_active' => true];
+
     /**
      * @return HasMany<PaidBreakRule, $this>
      */

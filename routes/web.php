@@ -2,8 +2,10 @@
 
 use App\Modules\Business\BusinessSettingsController;
 use App\Modules\Business\LocationsController;
+use App\Modules\Rota\RotaController;
 use App\Modules\Staff\PayTypesController;
 use App\Modules\Staff\StaffController;
+use App\Modules\Staff\StaffPagesController;
 use Illuminate\Support\Facades\Route;
 
 // Becomes the Today screen in step 9 of the build plan.
@@ -28,12 +30,31 @@ Route::middleware('auth')->group(function () {
     Route::get('staff/{staff}', [StaffController::class, 'edit'])->name('staff.edit');
     Route::put('staff/{staff}', [StaffController::class, 'update'])->name('staff.update');
     Route::post('staff/{staff}/pay', [StaffController::class, 'changePay'])->name('staff.pay');
+    Route::post('staff/{staff}/invite', [StaffController::class, 'invite'])->name('staff.invite');
     Route::patch('staff/{staff}/status', [StaffController::class, 'updateStatus'])->name('staff.status');
 
     Route::get('pay-types', [PayTypesController::class, 'index'])->name('pay-types.index');
     Route::post('pay-types', [PayTypesController::class, 'store'])->name('pay-types.store');
     Route::put('pay-types/{payType}', [PayTypesController::class, 'update'])->name('pay-types.update');
     Route::patch('pay-types/{payType}/status', [PayTypesController::class, 'updateStatus'])->name('pay-types.status');
+});
+
+// Rota
+Route::middleware('auth')->group(function () {
+    Route::get('rota', [RotaController::class, 'index'])->name('rota.index');
+    Route::post('rota/copy', [RotaController::class, 'copyLastWeek'])->name('rota.copy');
+    Route::put('rota/off', [RotaController::class, 'updateOff'])->name('rota.off');
+    Route::post('shifts', [RotaController::class, 'store'])->name('shifts.store');
+    Route::put('shifts/{shift}', [RotaController::class, 'update'])->name('shifts.update');
+    Route::delete('shifts/{shift}', [RotaController::class, 'destroy'])->name('shifts.destroy');
+});
+
+// Public pages that staff open from an email
+Route::middleware('throttle:30,1')->group(function () {
+    Route::get('invite/{code}', [StaffPagesController::class, 'invite'])->name('staff-invite');
+    Route::get('staff-password/{token}', [StaffPagesController::class, 'editPassword'])->name('staff-password.edit');
+    Route::post('staff-password', [StaffPagesController::class, 'updatePassword'])->name('staff-password.update');
+    Route::inertia('staff-password-done', 'auth/staff-password-done')->name('staff-password.done');
 });
 
 require __DIR__.'/settings.php';

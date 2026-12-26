@@ -69,6 +69,11 @@ class FortifyServiceProvider extends ServiceProvider
      */
     private function configureRateLimiting(): void
     {
+        RateLimiter::for('staff-login', fn (Request $request) => [
+            Limit::perMinute(5)->by(Str::lower($request->input('email') ?? $request->path()).'|'.$request->ip()),
+            Limit::perMinute(30)->by($request->ip()),
+        ]);
+
         RateLimiter::for('login', function (Request $request) {
             $throttleKey = Str::transliterate(Str::lower($request->input(Fortify::username())).'|'.$request->ip());
 

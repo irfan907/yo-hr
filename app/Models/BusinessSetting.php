@@ -46,6 +46,23 @@ class BusinessSetting extends Model
     }
 
     /**
+     * Black or white, whichever has more contrast on the brand colour (WCAG formula).
+     * The settings page has the same rule in its live preview.
+     */
+    public function brandTextColour(): string
+    {
+        [$red, $green, $blue] = array_map(function (string $pair) {
+            $channel = hexdec($pair) / 255;
+
+            return $channel <= 0.04045 ? $channel / 12.92 : (($channel + 0.055) / 1.055) ** 2.4;
+        }, str_split(ltrim($this->brand_colour, '#'), 2));
+
+        $luminance = 0.2126 * $red + 0.7152 * $green + 0.0722 * $blue;
+
+        return ($luminance + 0.05) / 0.05 >= 1.05 / ($luminance + 0.05) ? '#000000' : '#ffffff';
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

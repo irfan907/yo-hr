@@ -6,20 +6,27 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import { update } from '@/routes/password';
+import { update as updateStaff } from '@/routes/staff-password';
 
 type Props = {
     token: string;
     email: string;
     passwordRules: string;
+    isStaff?: boolean;
 };
 
-export default function ResetPassword({ token, email, passwordRules }: Props) {
+export default function ResetPassword({
+    token,
+    email,
+    passwordRules,
+    isStaff = false,
+}: Props) {
     return (
         <>
             <Head title="Reset password" />
 
             <Form
-                {...update.form()}
+                {...(isStaff ? updateStaff.form() : update.form())}
                 transform={(data) => ({ ...data, token, email })}
                 resetOnSuccess={['password', 'password_confirmation']}
             >

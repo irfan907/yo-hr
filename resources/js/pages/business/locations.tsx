@@ -447,25 +447,31 @@ export default function Locations({ locations }: { locations: Location[] }) {
                             options={{ preserveScroll: true }}
                             onSuccess={() => setDeactivating(null)}
                         >
-                            {({ processing }) => (
-                                <DialogFooter>
-                                    <input
-                                        type="hidden"
-                                        name="is_active"
-                                        value="0"
+                            {({ processing, errors }) => (
+                                <>
+                                    <InputError
+                                        message={errors.is_active}
+                                        className="mb-4"
                                     />
-                                    <DialogClose asChild>
-                                        <Button
-                                            type="button"
-                                            variant="secondary"
-                                        >
-                                            Cancel
+                                    <DialogFooter>
+                                        <input
+                                            type="hidden"
+                                            name="is_active"
+                                            value="0"
+                                        />
+                                        <DialogClose asChild>
+                                            <Button
+                                                type="button"
+                                                variant="secondary"
+                                            >
+                                                Cancel
+                                            </Button>
+                                        </DialogClose>
+                                        <Button disabled={processing}>
+                                            Deactivate
                                         </Button>
-                                    </DialogClose>
-                                    <Button disabled={processing}>
-                                        Deactivate
-                                    </Button>
-                                </DialogFooter>
+                                    </DialogFooter>
+                                </>
                             )}
                         </Form>
                     )}

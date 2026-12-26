@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Location;
 use App\Models\PayRate;
 use App\Models\PayType;
+use App\Models\Shift;
 use App\Models\Staff;
+use App\Modules\Rota\RotaService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -20,7 +22,7 @@ use Inertia\Response;
 
 class StaffController extends Controller
 {
-    public function __construct(private StaffService $staffService) {}
+    public function __construct(private StaffService $staffService, private RotaService $rotaService, private StaffLoginService $loginService) {}
 
     public function index(Request $request): Response
     {
@@ -46,6 +48,7 @@ class StaffController extends Controller
                     'is_active' => $staff->is_active,
                     'locations' => $staff->locations->pluck('name'),
                     'pay_type' => $staff->payRateOn(today())?->payType->name,
+                    'invite_status' => $staff->inviteStatus()->value,
                 ]),
             'locations' => Location::query()->orderBy('name')->get(['id', 'name']),
             'filters' => [
@@ -83,8 +86,16 @@ class StaffController extends Controller
                 ...$staff->only(['id', 'name', 'email', 'phone', 'job_role', 'is_active']),
                 'start_date' => $staff->start_date->toDateString(),
                 'left_on' => $staff->left_on?->toDateString(),
+                'invite_status' => $staff->inviteStatus()->value,
                 'location_ids' => $staff->locations->pluck('id'),
                 'current_pay_id' => $staff->payRateOn(today())?->id,
+                'future_shifts' => $this->rotaService->futureShifts($staff)->map(fn (Shift $shift) => [
+                    'id' => $shift->id,
+                    'day' => $shift->day->toDateString(),
+                    'start' => $shift->starts_at->format('H:i'),
+                    'end' => $shift->ends_at->format('H:i'),
+                    'location' => $shift->location->name,
+                ]),
                 'pay_history' => $staff->payRates->reverse()->values()->map(fn (PayRate $rate) => [
                     ...$rate->only(['id', ...PayRate::PAY_FIELDS]),
                     'starts_on' => $rate->starts_on->toDateString(),
@@ -119,11 +130,25 @@ class StaffController extends Controller
         return to_route('staff.edit', $staff);
     }
 
+    public function invite(Staff $staff): RedirectResponse
+    {
+        Inertia::flash('inviteLink', $this->loginService->invite($staff));
+
+        return to_route('staff.edit', $staff);
+    }
+
     public function updateStatus(Request $request, Staff $staff): RedirectResponse
     {
         $isActive = $request->validate(['is_active' => ['required', 'boolean']])['is_active'];
 
-        $staff->update(['is_active' => $isActive, 'left_on' => $isActive ? null : today()]);
+        DB::transaction(function () use ($staff, $isActive) {
+            if (! $isActive) {
+                $this->rotaService->removeFutureShifts($staff);
+                $this->loginService->endAccess($staff);
+            }
+
+            $staff->update(['is_active' => $isActive, 'left_on' => $isActive ? null : today()]);
+        });
         Inertia::flash('toast', ['type' => 'success', 'message' => $staff->is_active ? 'Staff member activated.' : 'Staff member deactivated.']);
 
         return to_route('staff.edit', $staff);
@@ -171,6 +196,14 @@ class StaffController extends Controller
 
         if (Location::query()->whereIn('id', $newIds)->where('is_active', false)->exists()) {
             throw ValidationException::withMessages(['location_ids' => 'An inactive location cannot be assigned.']);
+        }
+
+        $removedShift = $staff
+            ? $this->rotaService->futureShifts($staff)->first(fn (Shift $shift) => ! in_array($shift->location_id, $locationIds, true))
+            : null;
+
+        if ($removedShift) {
+            throw ValidationException::withMessages(['location_ids' => "There are future shifts at {$removedShift->location->name}. Move or remove them first."]);
         }
 
         unset($validated['location_ids']);

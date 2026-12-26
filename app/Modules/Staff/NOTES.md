@@ -2,13 +2,15 @@
 
 ## What it does
 
-The owner sets up pay types and staff records, assigns people to locations and keeps their pay history.
+The owner sets up pay types and staff records, assigns people to locations and keeps their pay history. It also covers invites and login for the staff app.
 
 ## How it works
 
 1. A pay type is hourly, fixed salary, or salary + overtime. It holds the rules, such as paid break minutes.
 2. Each person's own amounts are lines in `pay_rates`. A line holds everything that applies from `starts_on`.
 3. `Staff::payRateOn($day)` and `PayType::paidBreakMinutesOn($day)` give the values for a day. The first line also covers earlier days.
+4. The owner sends an invite. The email links to a web page that opens the staff app, or the link can be pasted into the app.
+5. The person chooses a password in the app and gets a token. The token is sent with every request.
 
 ## Rules
 
@@ -18,24 +20,39 @@ The owner sets up pay types and staff records, assigns people to locations and k
 - A pay type's kind is fixed once assigned. A pay type in use, now or from a future date, can't be deactivated.
 - Staff and pay lines are never deleted. Deactivating sets `left_on` to today.
 - Paid break minutes can change from any day.
+- An invite works once and expires after 7 days. Sending a new one stops the old one working.
+- The `staff` guard accepts tokens that belong to staff only. Admin sessions and owner logins are refused.
+- Deactivating someone or resetting their password deletes their tokens, so access ends straight away.
+
+## App routes
+
+Public: `GET /api/brand`, `GET /api/invites/{code}`, `POST /api/invites/{code}/accept`, `POST /api/login`, `POST /api/forgot-password`
+
+With a staff token: `GET /api/me`, `POST /api/logout`
 
 ## Files
 
 - StaffController.php: staff list, record, pay changes and status
 - PayTypesController.php: the pay types screen
+- StaffLoginService.php: invites, sign-in, password reset and ending access
+- StaffAppController.php: the app routes above
+- StaffPagesController.php: public web pages opened from invite and reset emails
 - StaffService.php: pay history rules and who uses a pay type
 - Models: Staff, PayType, PayRate, PaidBreakRule, ChangeLog. Enum: PayKind
 - Pages: resources/js/pages/staff
-- Tests: tests/Feature/StaffTest.php. `makeStaff()` and friends are in tests/Pest.php
+- Tests: tests/Feature/StaffTest.php and StaffLoginTest.php. `makeStaff()` and friends are in tests/Pest.php
 
 ## Works with
 
 - Business: staff are assigned to locations.
-- Rota (step 5) must list future shifts before deactivating someone.
+- Rota: deactivating someone lists their future shifts, then removes them. A location can't be taken off someone with future shifts there.
 - Attendance (step 7) must block deactivating someone who is clocked in.
 - `ChangeLog::record()` is the one shared log. Attendance and Pay use it too.
 
 ## Decisions
 
+- One app serves every business. The invite link tells the app which address to connect to.
+- Only a hash of the invite code is saved, so the link is shown to the owner once.
+- Someone with an unused invite can't use Forgot password; they need the invite.
 - Phone and job role are optional.
 - Amounts are typed in pounds and hours, then stored in pence and minutes.
