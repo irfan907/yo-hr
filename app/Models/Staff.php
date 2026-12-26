@@ -2,13 +2,18 @@
 
 namespace App\Models;
 
+use App\Enums\InviteStatus;
+use App\Notifications\StaffPasswordReset;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+use Laravel\Sanctum\HasApiTokens;
 
 /**
  * @property int $id
@@ -19,13 +24,22 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable $start_date
  * @property CarbonImmutable|null $left_on
  * @property bool $is_active
+ * @property string|null $password
+ * @property CarbonImmutable|null $invite_expires_at
+ * @property CarbonImmutable|null $joined_at
  * @property-read Collection<int, Location> $locations
  * @property-read Collection<int, PayRate> $payRates
  */
 #[Fillable(['name', 'email', 'phone', 'job_role', 'start_date', 'left_on', 'is_active'])]
-class Staff extends Model
+#[Hidden(['password', 'invite_token_hash'])]
+class Staff extends Authenticatable
 {
+    use HasApiTokens, Notifiable;
+
     protected $table = 'staff';
+
+    /** @var array<string, mixed> */
+    protected $attributes = ['is_active' => true];
 
     /**
      * @return BelongsToMany<Location, $this>
@@ -52,6 +66,21 @@ class Staff extends Model
             ?? $this->payRates->first();
     }
 
+    public function inviteStatus(): InviteStatus
+    {
+        return match (true) {
+            $this->joined_at !== null => InviteStatus::Joined,
+            $this->invite_expires_at === null => InviteStatus::NotInvited,
+            $this->invite_expires_at->isPast() => InviteStatus::Expired,
+            default => InviteStatus::Invited,
+        };
+    }
+
+    public function sendPasswordResetNotification($token): void
+    {
+        $this->notify(new StaffPasswordReset($token));
+    }
+
     /**
      * @return array<string, string>
      */
@@ -61,6 +90,8 @@ class Staff extends Model
             'start_date' => 'immutable_date:Y-m-d',
             'left_on' => 'immutable_date:Y-m-d',
             'is_active' => 'boolean',
+            'invite_expires_at' => 'immutable_datetime',
+            'joined_at' => 'immutable_datetime',
         ];
     }
 }

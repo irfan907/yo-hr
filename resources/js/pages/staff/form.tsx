@@ -1,5 +1,6 @@
-import { Form, Head, Link, usePage } from '@inertiajs/react';
+import { Form, Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
+import { useClipboard } from '@/hooks/use-clipboard';
 import StaffController from '@/actions/App/Modules/Staff/StaffController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
@@ -52,6 +53,7 @@ type StaffMember = {
     job_role: string | null;
     start_date: string;
     left_on: string | null;
+    invite_status: string;
     is_active: boolean;
     location_ids: number[];
     current_pay_id: number | null;
@@ -271,6 +273,74 @@ function DetailFields({
     );
 }
 
+function AppInvite({ staff }: { staff: StaffMember }) {
+    const [link, setLink] = useState<string | null>(null);
+    const [error, setError] = useState<string>();
+    const [isSending, setIsSending] = useState(false);
+    const [copied, copy] = useClipboard();
+
+    const send = () => {
+        router.post(
+            StaffController.invite(staff.id).url,
+            {},
+            {
+                preserveScroll: true,
+                onStart: () => setIsSending(true),
+                onFinish: () => setIsSending(false),
+                onFlash: (flash) =>
+                    flash.inviteLink && setLink(flash.inviteLink as string),
+                onError: (errors) => setError(errors.invite),
+            },
+        );
+    };
+
+    return (
+        <section className="space-y-4">
+            <div className="flex items-start justify-between gap-4">
+                <Heading
+                    variant="small"
+                    title="Staff app"
+                    description={staff.invite_status}
+                />
+                {staff.is_active && staff.invite_status !== 'Joined' && (
+                    <Button
+                        variant="outline"
+                        onClick={send}
+                        disabled={isSending}
+                    >
+                        {staff.invite_status === 'Not invited'
+                            ? 'Send invite'
+                            : 'Send a new invite'}
+                    </Button>
+                )}
+            </div>
+            <InputError message={error} />
+            {link && (
+                <div className="grid gap-2 rounded-lg border p-4">
+                    <Label htmlFor="invite-link">
+                        Invite emailed to {staff.email}. You can also share this
+                        link, which is only shown now:
+                    </Label>
+                    <div className="flex gap-2">
+                        <Input
+                            id="invite-link"
+                            value={link}
+                            readOnly
+                            onFocus={(event) => event.target.select()}
+                        />
+                        <Button
+                            variant="outline"
+                            onClick={() => void copy(link)}
+                        >
+                            {copied ? 'Copied' : 'Copy'}
+                        </Button>
+                    </div>
+                </div>
+            )}
+        </section>
+    );
+}
+
 function PayHistory({
     staff,
     onChange,
@@ -423,6 +493,8 @@ export default function StaffForm({
                         </>
                     )}
                 </Form>
+
+                {staff && <AppInvite staff={staff} />}
 
                 {staff && (
                     <PayHistory

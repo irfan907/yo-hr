@@ -17,6 +17,9 @@ use Illuminate\Database\Eloquent\Model;
 #[Fillable(['name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres', 'is_active'])]
 class Location extends Model
 {
+    /** @var array<string, mixed> */
+    protected $attributes = ['is_active' => true, 'clock_in_distance_metres' => 100];
+
     /**
      * @return array<string, string>
      */

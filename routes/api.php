@@ -1,0 +1,21 @@
+<?php
+
+use App\Modules\Staff\StaffAppController;
+use Illuminate\Support\Facades\Route;
+
+// The staff app. Installed apps update slowly, so don't remove or rename anything here.
+
+Route::get('brand', [StaffAppController::class, 'brand']);
+
+Route::middleware('throttle:staff-login')->group(function () {
+    Route::get('invites/{code}', [StaffAppController::class, 'showInvite']);
+    Route::post('invites/{code}/accept', [StaffAppController::class, 'acceptInvite']);
+    Route::post('login', [StaffAppController::class, 'login']);
+    Route::post('forgot-password', [StaffAppController::class, 'forgotPassword']);
+});
+
+// Staff tokens only. An admin session or token is refused.
+Route::middleware('auth:staff')->group(function () {
+    Route::get('me', [StaffAppController::class, 'me']);
+    Route::post('logout', [StaffAppController::class, 'logout']);
+});

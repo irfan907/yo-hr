@@ -22,7 +22,7 @@ use Inertia\Response;
 
 class StaffController extends Controller
 {
-    public function __construct(private StaffService $staffService, private RotaService $rotaService) {}
+    public function __construct(private StaffService $staffService, private RotaService $rotaService, private StaffLoginService $loginService) {}
 
     public function index(Request $request): Response
     {
@@ -48,6 +48,7 @@ class StaffController extends Controller
                     'is_active' => $staff->is_active,
                     'locations' => $staff->locations->pluck('name'),
                     'pay_type' => $staff->payRateOn(today())?->payType->name,
+                    'invite_status' => $staff->inviteStatus()->value,
                 ]),
             'locations' => Location::query()->orderBy('name')->get(['id', 'name']),
             'filters' => [
@@ -85,6 +86,7 @@ class StaffController extends Controller
                 ...$staff->only(['id', 'name', 'email', 'phone', 'job_role', 'is_active']),
                 'start_date' => $staff->start_date->toDateString(),
                 'left_on' => $staff->left_on?->toDateString(),
+                'invite_status' => $staff->inviteStatus()->value,
                 'location_ids' => $staff->locations->pluck('id'),
                 'current_pay_id' => $staff->payRateOn(today())?->id,
                 'future_shifts' => $this->rotaService->futureShifts($staff)->map(fn (Shift $shift) => [
@@ -128,6 +130,13 @@ class StaffController extends Controller
         return to_route('staff.edit', $staff);
     }
 
+    public function invite(Staff $staff): RedirectResponse
+    {
+        Inertia::flash('inviteLink', $this->loginService->invite($staff));
+
+        return to_route('staff.edit', $staff);
+    }
+
     public function updateStatus(Request $request, Staff $staff): RedirectResponse
     {
         $isActive = $request->validate(['is_active' => ['required', 'boolean']])['is_active'];
@@ -135,6 +144,7 @@ class StaffController extends Controller
         DB::transaction(function () use ($staff, $isActive) {
             if (! $isActive) {
                 $this->rotaService->removeFutureShifts($staff);
+                $this->loginService->endAccess($staff);
             }
 
             $staff->update(['is_active' => $isActive, 'left_on' => $isActive ? null : today()]);
