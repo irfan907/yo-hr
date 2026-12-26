@@ -43,6 +43,7 @@ Route::middleware('auth')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::get('rota', [RotaController::class, 'index'])->name('rota.index');
     Route::post('rota/copy', [RotaController::class, 'copyLastWeek'])->name('rota.copy');
+    Route::post('rota/publish', [RotaController::class, 'publish'])->name('rota.publish');
     Route::put('rota/off', [RotaController::class, 'updateOff'])->name('rota.off');
     Route::post('shifts', [RotaController::class, 'store'])->name('shifts.store');
     Route::put('shifts/{shift}', [RotaController::class, 'update'])->name('shifts.update');

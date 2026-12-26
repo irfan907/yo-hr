@@ -24,7 +24,13 @@ import ShiftDialog from '@/pages/rota/shift-dialog';
 import type { ShiftDraft } from '@/pages/rota/shift-dialog';
 import { index } from '@/routes/rota';
 
-export type Location = { id: number; name: string; is_active: boolean };
+export type Location = {
+    id: number;
+    name: string;
+    is_active: boolean;
+    is_published: boolean;
+    draft_count: number;
+};
 
 export type Person = {
     id: number;
@@ -44,6 +50,7 @@ export type Shift = {
     start: string;
     end: string;
     is_overnight: boolean;
+    is_draft: boolean;
     planned_break_minutes: number;
     note: string | null;
 };
@@ -72,7 +79,10 @@ function ShiftButton({
         <button
             type="button"
             onClick={onClick}
-            className="w-full rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className={cn(
+                'w-full rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                shift.is_draft && 'border-dashed border-foreground/40',
+            )}
         >
             <span className="block font-medium">
                 {formatTime(shift.start)} – {formatTime(shift.end)}
@@ -86,8 +96,23 @@ function ShiftButton({
             {location && (
                 <span className="block text-muted-foreground">{location}</span>
             )}
+            {shift.is_draft && (
+                <span className="block text-muted-foreground italic">
+                    Draft
+                </span>
+            )}
         </button>
     );
+}
+
+function publishStatus({ is_published, draft_count }: Location): string {
+    if (!is_published) {
+        return 'Not published';
+    }
+
+    return draft_count === 0
+        ? 'Published'
+        : `Published, ${draft_count} ${draft_count === 1 ? 'draft' : 'drafts'} not visible to staff`;
 }
 
 export default function Rota({
@@ -101,6 +126,7 @@ export default function Rota({
     const [draft, setDraft] = useState<ShiftDraft | null>(null);
     const [copyResult, setCopyResult] = useState<CopyResult | null>(null);
     const [isCopying, setIsCopying] = useState(false);
+    const [publishingId, setPublishingId] = useState<number | null>(null);
 
     const locationNames = new Map(locations.map(({ id, name }) => [id, name]));
     const urlFor = (weekStart: string, location: number | null = locationId) =>
@@ -134,6 +160,18 @@ export default function Rota({
                 onFlash: (flash) =>
                     flash.copyResult &&
                     setCopyResult(flash.copyResult as CopyResult),
+            },
+        );
+    };
+
+    const publish = (location: Location) => {
+        router.post(
+            RotaController.publish().url,
+            { week: week.starts_on, location_id: location.id },
+            {
+                preserveScroll: true,
+                onStart: () => setPublishingId(location.id),
+                onFinish: () => setPublishingId(null),
             },
         );
     };
@@ -227,6 +265,42 @@ export default function Rota({
                         </SelectContent>
                     </Select>
                 </div>
+
+                <ul
+                    aria-label="Publishing"
+                    className="mb-4 flex flex-wrap gap-x-6 gap-y-2 text-sm"
+                >
+                    {locations
+                        .filter(
+                            ({ id, is_active }) =>
+                                is_active && (!locationId || id === locationId),
+                        )
+                        .map((location) => (
+                            <li
+                                key={location.id}
+                                className="flex min-h-9 items-center gap-2"
+                            >
+                                <span className="font-medium">
+                                    {location.name}
+                                </span>
+                                <span className="text-muted-foreground">
+                                    {publishStatus(location)}
+                                </span>
+                                {(!location.is_published ||
+                                    location.draft_count > 0) && (
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={publishingId !== null}
+                                        aria-label={`Publish ${location.name}`}
+                                        onClick={() => publish(location)}
+                                    >
+                                        Publish
+                                    </Button>
+                                )}
+                            </li>
+                        ))}
+                </ul>
 
                 {shifts.length === 0 && (
                     <div className="mb-4 flex flex-col items-center gap-4 rounded-lg border border-dashed p-8 text-center">

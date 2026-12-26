@@ -18,12 +18,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable $ends_at
  * @property int $planned_break_minutes
  * @property string|null $note
+ * @property CarbonImmutable|null $published_at null while only the owner can see it
  * @property-read Staff $staff
  * @property-read Location $location
  *
  * @method static Builder<self> inWeek(CarbonImmutable $monday)
  */
-#[Fillable(['staff_id', 'location_id', 'day', 'starts_at', 'ends_at', 'planned_break_minutes', 'note'])]
+#[Fillable(['staff_id', 'location_id', 'day', 'starts_at', 'ends_at', 'planned_break_minutes', 'note', 'published_at'])]
 class Shift extends Model
 {
     /**
@@ -73,6 +74,7 @@ class Shift extends Model
             'starts_at' => UtcDateTime::class,
             'ends_at' => UtcDateTime::class,
             'planned_break_minutes' => 'integer',
+            'published_at' => UtcDateTime::class,
         ];
     }
 }

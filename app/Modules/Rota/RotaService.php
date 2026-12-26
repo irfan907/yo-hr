@@ -4,6 +4,7 @@ namespace App\Modules\Rota;
 
 use App\Models\Location;
 use App\Models\OffDay;
+use App\Models\RotaWeek;
 use App\Models\Shift;
 use App\Models\Staff;
 use Carbon\CarbonImmutable;
@@ -13,8 +14,11 @@ use Illuminate\Validation\ValidationException;
 
 class RotaService
 {
+    private const WEEKS_IN_CALENDAR = 4;
+
     /**
-     * Add a shift, or change an existing one.
+     * Add a shift, or change an existing one. It is visible to staff straight away
+     * if its week is already published, unless it is still a copied draft.
      *
      * @param  array{staff_id: int, location_id: int, day: string, start: string, end: string, planned_break_minutes: int, note: string|null}  $details
      */
@@ -46,6 +50,8 @@ class RotaService
             ))->implode(' ')]);
         }
 
+        $isVisible = (! $shift->exists || $shift->published_at) && $this->isPublished($location, $day);
+
         $shift->fill([
             'staff_id' => $staff->id,
             'location_id' => $location->id,
@@ -54,6 +60,7 @@ class RotaService
             'ends_at' => $endsAt,
             'planned_break_minutes' => $details['planned_break_minutes'],
             'note' => $details['note'],
+            'published_at' => $isVisible ? ($shift->published_at ?? now()) : null,
         ])->save();
 
         return $shift;
@@ -84,7 +91,7 @@ class RotaService
     }
 
     /**
-     * Copy last week's shifts into this week, at the same local times.
+     * Copy last week's shifts into this week as drafts, at the same local times.
      *
      * @return array{copied: int, skipped: list<string>}
      */
@@ -128,6 +135,84 @@ class RotaService
     }
 
     /**
+     * Show a location's week to staff, including any drafts added since it was last published.
+     *
+     * @return Collection<int, Shift> the shifts that were drafts until now
+     */
+    public function publish(Location $location, CarbonImmutable $monday): Collection
+    {
+        return DB::transaction(function () use ($location, $monday) {
+            $week = RotaWeek::query()->where('location_id', $location->id)->whereDate('starts_on', $monday)->first()
+                ?? new RotaWeek(['location_id' => $location->id, 'starts_on' => $monday]);
+            $week->fill(['published_at' => now()])->save();
+
+            $drafts = Shift::query()->inWeek($monday)->where('location_id', $location->id)->whereNull('published_at')->get();
+            $drafts->each->update(['published_at' => now()]);
+
+            return $drafts;
+        });
+    }
+
+    /**
+     * One person's published shifts for this week and the next three.
+     *
+     * @return list<array{starts_on: string, is_published: bool, unpublished_locations: list<string>, days: list<array<string, mixed>>}>
+     */
+    public function calendar(Staff $staff): array
+    {
+        $firstMonday = CarbonImmutable::today()->startOfWeek(CarbonImmutable::MONDAY);
+        $lastSunday = $firstMonday->addWeeks(self::WEEKS_IN_CALENDAR)->subDay();
+
+        $shifts = Shift::query()
+            ->where('staff_id', $staff->id)
+            ->whereNotNull('published_at')
+            ->whereDate('day', '>=', $firstMonday)
+            ->whereDate('day', '<=', $lastSunday)
+            ->with('location')
+            ->orderBy('starts_at')
+            ->get()
+            ->groupBy(fn (Shift $shift) => $shift->day->toDateString());
+        $offDays = OffDay::query()
+            ->where('staff_id', $staff->id)
+            ->whereDate('day', '>=', $firstMonday)
+            ->whereDate('day', '<=', $lastSunday)
+            ->get()
+            ->map(fn (OffDay $offDay) => $offDay->day->toDateString());
+        $locations = $staff->locations->where('is_active', true);
+        $publishedWeeks = RotaWeek::query()->whereIn('location_id', $locations->pluck('id'))->whereDate('starts_on', '>=', $firstMonday)->get();
+
+        $weeks = [];
+
+        foreach (range(0, self::WEEKS_IN_CALENDAR - 1) as $weekNumber) {
+            $monday = $firstMonday->addWeeks($weekNumber);
+            $publishedIds = $publishedWeeks->filter(fn (RotaWeek $week) => $week->starts_on->isSameDay($monday))->pluck('location_id');
+            $dates = array_map(fn (int $offset) => $monday->addDays($offset)->toDateString(), range(0, 6));
+            $isPublished = $publishedIds->isNotEmpty() || $shifts->hasAny($dates);
+
+            $weeks[] = [
+                'starts_on' => $monday->toDateString(),
+                'is_published' => $isPublished,
+                'unpublished_locations' => array_values($locations->whereNotIn('id', $publishedIds)->pluck('name')->all()),
+                'days' => array_map(fn (string $date) => [
+                    'day' => $date,
+                    'is_off' => $isPublished && $offDays->contains($date),
+                    'shifts' => ($shifts->get($date) ?? collect())->map(fn (Shift $shift) => [
+                        'id' => $shift->id,
+                        'start' => $shift->starts_at->format('H:i'),
+                        'end' => $shift->ends_at->format('H:i'),
+                        'is_overnight' => $shift->isOvernight(),
+                        'location' => $shift->location->name,
+                        'planned_break_minutes' => $shift->planned_break_minutes,
+                        'note' => $shift->note,
+                    ])->values()->all(),
+                ], $dates),
+            ];
+        }
+
+        return $weeks;
+    }
+
+    /**
      * The planned time that would count towards pay: the shift less any unpaid break.
      */
     public function plannedMinutes(Shift $shift): int
@@ -154,6 +239,14 @@ class RotaService
     public function removeFutureShifts(Staff $staff): void
     {
         $this->futureShifts($staff)->each($this->removeShift(...));
+    }
+
+    private function isPublished(Location $location, CarbonImmutable $day): bool
+    {
+        return RotaWeek::query()
+            ->where('location_id', $location->id)
+            ->whereDate('starts_on', $day->startOfWeek(CarbonImmutable::MONDAY))
+            ->exists();
     }
 
     /**
