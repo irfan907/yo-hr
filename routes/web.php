@@ -6,6 +6,7 @@ use App\Modules\Attendance\RequestsController;
 use App\Modules\Business\BusinessSettingsController;
 use App\Modules\Business\LocationsController;
 use App\Modules\Business\TestToolsController;
+use App\Modules\Pay\PayController;
 use App\Modules\Rota\RotaController;
 use App\Modules\Staff\PayTypesController;
 use App\Modules\Staff\StaffController;
@@ -54,6 +55,13 @@ Route::middleware('auth')->group(function () {
     Route::post('shifts', [RotaController::class, 'store'])->name('shifts.store');
     Route::put('shifts/{shift}', [RotaController::class, 'update'])->name('shifts.update');
     Route::delete('shifts/{shift}', [RotaController::class, 'destroy'])->name('shifts.destroy');
+});
+
+// Pay
+Route::middleware('auth')->group(function () {
+    Route::get('attendance/pay', [PayController::class, 'index'])->name('pay.index');
+    Route::put('attendance/pay/{staff}/overtime', [PayController::class, 'approveOvertime'])->name('pay.overtime');
+    Route::put('attendance/pay/{staff}/part-month', [PayController::class, 'updatePartMonth'])->name('pay.part-month');
 });
 
 // Attendance
