@@ -3,6 +3,7 @@
 namespace App\Modules\Business;
 
 use App\Http\Controllers\Controller;
+use App\Models\AttendanceRecord;
 use App\Models\Location;
 use App\Models\Shift;
 use App\Modules\Rota\RotaService;
@@ -48,6 +49,12 @@ class LocationsController extends Controller
                 'Move or remove these future shifts first: %s.',
                 $futureShifts->map(fn (Shift $shift) => "{$shift->staff->name} on {$shift->day->format('D j M')}")->implode(', '),
             )]);
+        }
+
+        $clockedIn = AttendanceRecord::query()->where('location_id', $location->id)->where('is_open', true)->with('staff')->get();
+
+        if (! $validated['is_active'] && $clockedIn->isNotEmpty()) {
+            throw ValidationException::withMessages(['is_active' => "Someone is clocked in here: {$clockedIn->pluck('staff.name')->implode(', ')}."]);
         }
 
         $location->update($validated);

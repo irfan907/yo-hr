@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\BusinessSetting;
+use App\Modules\Business\TestTools;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -45,6 +46,7 @@ class HandleInertiaRequests extends Middleware
                 'logoUrl' => $settings->logoUrl(),
             ],
             'currency' => $settings->currency->value,
+            'hasTestTools' => TestTools::isEnabled(),
             'auth' => [
                 'user' => $request->user(),
             ],

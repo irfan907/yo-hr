@@ -69,6 +69,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Test Tools
+    |--------------------------------------------------------------------------
+    |
+    | Lets the owner of a test copy pretend it is another time or place. This
+    | is always off in production, whatever this value says.
+    |
+    */
+
+    'test_tools' => (bool) env('TEST_TOOLS', env('APP_ENV') === 'local'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------
     |

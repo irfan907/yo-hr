@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Attendance\ClockAppController;
 use App\Modules\Rota\RotaAppController;
 use App\Modules\Staff\StaffAppController;
 use Illuminate\Support\Facades\Route;
@@ -19,5 +20,8 @@ Route::middleware('throttle:staff-login')->group(function () {
 Route::middleware('auth:staff')->group(function () {
     Route::get('me', [StaffAppController::class, 'me']);
     Route::post('logout', [StaffAppController::class, 'logout']);
+    Route::get('home', [ClockAppController::class, 'show']);
+    Route::post('clock-in', [ClockAppController::class, 'clockIn']);
+    Route::post('clock-out', [ClockAppController::class, 'clockOut']);
     Route::get('rota', [RotaAppController::class, 'index']);
 });

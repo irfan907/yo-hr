@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
@@ -21,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable|null $published_at null while only the owner can see it
  * @property-read Staff $staff
  * @property-read Location $location
+ * @property-read AttendanceRecord|null $attendanceRecord
  *
  * @method static Builder<self> inWeek(CarbonImmutable $monday)
  */
@@ -41,6 +43,14 @@ class Shift extends Model
     public function location(): BelongsTo
     {
         return $this->belongsTo(Location::class);
+    }
+
+    /**
+     * @return HasOne<AttendanceRecord, $this>
+     */
+    public function attendanceRecord(): HasOne
+    {
+        return $this->hasOne(AttendanceRecord::class);
     }
 
     /**

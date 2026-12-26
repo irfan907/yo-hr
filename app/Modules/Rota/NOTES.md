@@ -38,7 +38,7 @@ The owner plans shifts for the week, marks people Off, copies last week, and pub
 
 - Business: `futureShifts()` blocks deactivating a location.
 - Staff: `removeFutureShifts()` runs when someone is deactivated.
-- Attendance (step 7): a shift can't be edited after clock-in.
+- Attendance: a shift can't be edited or removed after clock-in. Correct the attendance record instead.
 
 ## Decisions
 

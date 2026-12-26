@@ -24,6 +24,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 
 - BusinessSettingsController.php: the brand and attendance settings screen
 - LocationsController.php: the locations screen
+- TestTools.php, TestToolsController.php: pretend another time or place on a test copy
 - Models: BusinessSetting, Location
 - Currency list: app/Enums/Currency.php
 - Pages: resources/js/pages/business/settings.tsx, resources/js/pages/business/locations.tsx
@@ -33,10 +34,16 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 
 ## Works with
 
-- Rota: a location with future shifts can't be deactivated, and the message lists them. Attendance (step 7) must also block one with someone clocked in.
-- Staff (step 3) are assigned to locations.
-- Attendance (from step 7) will read the three attendance settings.
-- The staff app (from step 4) will read the brand name, logo and colour.
+- Rota: a location with future shifts can't be deactivated, and the message lists them. Nor can one with someone clocked in.
+- Staff are assigned to locations.
+- Attendance reads the three attendance settings.
+- The staff app reads the brand name, logo and colour.
+
+## Test tools
+
+- On by default when `APP_ENV=local`. On another test copy, set `TEST_TOOLS=true`. They are always off in production.
+- Pretend time moves the server's clock for every admin page and app request. Logins keep the real time.
+- Pretend place replaces where every phone says it is.
 
 ## Decisions
 

@@ -56,6 +56,9 @@ export default function ShiftDialog({
     const finishesNextDay =
         data.start !== '' && data.end !== '' && data.end < data.start;
 
+    // The server refuses changes after clock-in as well.
+    const isLocked = draft.has_clocked_in ?? false;
+
     const change = (changes: Partial<typeof data>) => {
         form.setData({ ...data, ...changes });
         form.clearErrors();
@@ -130,24 +133,68 @@ export default function ShiftDialog({
                         save(false);
                     }}
                 >
-                    <div className="grid gap-6 sm:grid-cols-2">
-                        <div className="grid content-start gap-2">
-                            <Label htmlFor="staff_id">Person</Label>
-                            <Select
-                                value={data.staff_id}
-                                onValueChange={choosePerson}
-                            >
-                                <SelectTrigger id="staff_id" className="w-full">
-                                    <SelectValue placeholder="Choose" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {staff
-                                        .filter(
-                                            ({ id, is_active }) =>
-                                                is_active ||
-                                                id === draft.staff_id,
-                                        )
-                                        .map(({ id, name }) => (
+                    {isLocked && (
+                        <Alert>
+                            <AlertTitle>
+                                {person?.name ?? 'This person'} has clocked in
+                            </AlertTitle>
+                            <AlertDescription>
+                                The shift can’t be changed any more. Correct the
+                                attendance record instead.
+                            </AlertDescription>
+                        </Alert>
+                    )}
+                    <fieldset disabled={isLocked} className="contents">
+                        <div className="grid gap-6 sm:grid-cols-2">
+                            <div className="grid content-start gap-2">
+                                <Label htmlFor="staff_id">Person</Label>
+                                <Select
+                                    value={data.staff_id}
+                                    onValueChange={choosePerson}
+                                    disabled={isLocked}
+                                >
+                                    <SelectTrigger
+                                        id="staff_id"
+                                        className="w-full"
+                                    >
+                                        <SelectValue placeholder="Choose" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {staff
+                                            .filter(
+                                                ({ id, is_active }) =>
+                                                    is_active ||
+                                                    id === draft.staff_id,
+                                            )
+                                            .map(({ id, name }) => (
+                                                <SelectItem
+                                                    key={id}
+                                                    value={String(id)}
+                                                >
+                                                    {name}
+                                                </SelectItem>
+                                            ))}
+                                    </SelectContent>
+                                </Select>
+                                <InputError message={errors.staff_id} />
+                            </div>
+                            <div className="grid content-start gap-2">
+                                <Label htmlFor="location_id">Location</Label>
+                                <Select
+                                    value={data.location_id}
+                                    onValueChange={(location_id) =>
+                                        change({ location_id })
+                                    }
+                                    disabled={!person || isLocked}
+                                >
+                                    <SelectTrigger
+                                        id="location_id"
+                                        className="w-full"
+                                    >
+                                        <SelectValue placeholder="Choose" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {personLocations.map(({ id, name }) => (
                                             <SelectItem
                                                 key={id}
                                                 value={String(id)}
@@ -155,121 +202,100 @@ export default function ShiftDialog({
                                                 {name}
                                             </SelectItem>
                                         ))}
-                                </SelectContent>
-                            </Select>
-                            <InputError message={errors.staff_id} />
+                                    </SelectContent>
+                                </Select>
+                                <InputError message={errors.location_id} />
+                            </div>
                         </div>
-                        <div className="grid content-start gap-2">
-                            <Label htmlFor="location_id">Location</Label>
-                            <Select
-                                value={data.location_id}
-                                onValueChange={(location_id) =>
-                                    change({ location_id })
-                                }
-                                disabled={!person}
-                            >
-                                <SelectTrigger
-                                    id="location_id"
-                                    className="w-full"
-                                >
-                                    <SelectValue placeholder="Choose" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {personLocations.map(({ id, name }) => (
-                                        <SelectItem key={id} value={String(id)}>
-                                            {name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                            <InputError message={errors.location_id} />
-                        </div>
-                    </div>
 
-                    <div className="grid gap-2">
-                        <Label htmlFor="day">Day</Label>
-                        <Input
-                            id="day"
-                            type="date"
-                            className="w-44"
-                            value={data.day}
-                            onChange={(event) =>
-                                change({ day: event.target.value })
-                            }
-                            required
-                        />
-                        <InputError message={errors.day} />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-6">
-                        <div className="grid content-start gap-2">
-                            <Label htmlFor="start">Start</Label>
+                        <div className="grid gap-2">
+                            <Label htmlFor="day">Day</Label>
                             <Input
-                                id="start"
-                                type="time"
-                                value={data.start}
+                                id="day"
+                                type="date"
+                                className="w-44"
+                                value={data.day}
                                 onChange={(event) =>
-                                    change({ start: event.target.value })
+                                    change({ day: event.target.value })
                                 }
                                 required
                             />
-                            <InputError message={errors.start} />
+                            <InputError message={errors.day} />
                         </div>
-                        <div className="grid content-start gap-2">
-                            <Label htmlFor="end">
-                                End
-                                {finishesNextDay && (
-                                    <span className="ml-1 font-normal text-muted-foreground">
-                                        +1 day
-                                    </span>
-                                )}
+
+                        <div className="grid grid-cols-2 gap-6">
+                            <div className="grid content-start gap-2">
+                                <Label htmlFor="start">Start</Label>
+                                <Input
+                                    id="start"
+                                    type="time"
+                                    value={data.start}
+                                    onChange={(event) =>
+                                        change({ start: event.target.value })
+                                    }
+                                    required
+                                />
+                                <InputError message={errors.start} />
+                            </div>
+                            <div className="grid content-start gap-2">
+                                <Label htmlFor="end">
+                                    End
+                                    {finishesNextDay && (
+                                        <span className="ml-1 font-normal text-muted-foreground">
+                                            +1 day
+                                        </span>
+                                    )}
+                                </Label>
+                                <Input
+                                    id="end"
+                                    type="time"
+                                    value={data.end}
+                                    onChange={(event) =>
+                                        change({ end: event.target.value })
+                                    }
+                                    required
+                                />
+                                <InputError message={errors.end} />
+                            </div>
+                        </div>
+
+                        <div className="grid gap-2">
+                            <Label htmlFor="planned_break_minutes">
+                                Planned break (minutes)
                             </Label>
                             <Input
-                                id="end"
-                                type="time"
-                                value={data.end}
+                                id="planned_break_minutes"
+                                type="number"
+                                min={0}
+                                max={480}
+                                className="w-32"
+                                value={data.planned_break_minutes}
                                 onChange={(event) =>
-                                    change({ end: event.target.value })
+                                    change({
+                                        planned_break_minutes:
+                                            event.target.value,
+                                    })
                                 }
                                 required
                             />
-                            <InputError message={errors.end} />
+                            <InputError
+                                message={errors.planned_break_minutes}
+                            />
                         </div>
-                    </div>
 
-                    <div className="grid gap-2">
-                        <Label htmlFor="planned_break_minutes">
-                            Planned break (minutes)
-                        </Label>
-                        <Input
-                            id="planned_break_minutes"
-                            type="number"
-                            min={0}
-                            max={480}
-                            className="w-32"
-                            value={data.planned_break_minutes}
-                            onChange={(event) =>
-                                change({
-                                    planned_break_minutes: event.target.value,
-                                })
-                            }
-                            required
-                        />
-                        <InputError message={errors.planned_break_minutes} />
-                    </div>
-
-                    <div className="grid gap-2">
-                        <Label htmlFor="note">Note (optional)</Label>
-                        <Input
-                            id="note"
-                            maxLength={500}
-                            value={data.note}
-                            onChange={(event) =>
-                                change({ note: event.target.value })
-                            }
-                        />
-                        <InputError message={errors.note} />
-                    </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="note">Note (optional)</Label>
+                            <Input
+                                id="note"
+                                maxLength={500}
+                                value={data.note}
+                                onChange={(event) =>
+                                    change({ note: event.target.value })
+                                }
+                            />
+                            <InputError message={errors.note} />
+                        </div>
+                    </fieldset>
 
                     {errors.overlap && (
                         <Alert variant="destructive">
@@ -289,27 +315,29 @@ export default function ShiftDialog({
                         </Alert>
                     )}
 
-                    <DialogFooter className="sm:justify-between">
-                        {draft.id ? (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                onClick={remove}
-                            >
-                                Remove shift
-                            </Button>
-                        ) : (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                disabled={!person}
-                                onClick={markOff}
-                            >
-                                Mark as Off
-                            </Button>
-                        )}
-                        <Button disabled={processing}>Save shift</Button>
-                    </DialogFooter>
+                    {!isLocked && (
+                        <DialogFooter className="sm:justify-between">
+                            {draft.id ? (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={remove}
+                                >
+                                    Remove shift
+                                </Button>
+                            ) : (
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={!person}
+                                    onClick={markOff}
+                                >
+                                    Mark as Off
+                                </Button>
+                            )}
+                            <Button disabled={processing}>Save shift</Button>
+                        </DialogFooter>
+                    )}
                 </form>
             </DialogContent>
         </Dialog>

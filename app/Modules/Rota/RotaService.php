@@ -24,6 +24,8 @@ class RotaService
      */
     public function saveShift(array $details, bool $allowOverlap, Shift $shift = new Shift): Shift
     {
+        $this->refuseIfClockedIn($shift);
+
         [$startsAt, $endsAt] = $this->times($details['day'], $details['start'], $details['end']);
         $day = CarbonImmutable::parse($details['day']);
         $staff = Staff::query()->whereKey($details['staff_id'])->firstOrFail();
@@ -68,6 +70,7 @@ class RotaService
 
     public function removeShift(Shift $shift): void
     {
+        $this->refuseIfClockedIn($shift);
         $shift->delete();
     }
 
@@ -223,12 +226,15 @@ class RotaService
     }
 
     /**
+     * Shifts that haven't started and nobody has clocked in to.
+     *
      * @return Collection<int, Shift>
      */
     public function futureShifts(?Staff $staff = null, ?Location $location = null): Collection
     {
         return Shift::query()
             ->where('starts_at', '>', now()->utc())
+            ->whereDoesntHave('attendanceRecord')
             ->when($staff, fn ($query) => $query->where('staff_id', $staff?->id))
             ->when($location, fn ($query) => $query->where('location_id', $location?->id))
             ->with(['staff', 'location'])
@@ -239,6 +245,13 @@ class RotaService
     public function removeFutureShifts(Staff $staff): void
     {
         $this->futureShifts($staff)->each($this->removeShift(...));
+    }
+
+    private function refuseIfClockedIn(Shift $shift): void
+    {
+        if ($shift->attendanceRecord()->exists()) {
+            throw ValidationException::withMessages(['clocked_in' => "{$shift->staff->name} has clocked in, so this shift can’t be changed. Correct the attendance record instead."]);
+        }
     }
 
     private function isPublished(Location $location, CarbonImmutable $day): bool
