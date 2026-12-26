@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Attendance\AttendanceController;
+use App\Modules\Attendance\RequestsController;
 use App\Modules\Business\BusinessSettingsController;
 use App\Modules\Business\LocationsController;
 use App\Modules\Business\TestToolsController;
@@ -58,6 +59,7 @@ Route::middleware('auth')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::get('/', [AttendanceController::class, 'today'])->name('home');
     Route::get('attendance', [AttendanceController::class, 'index'])->name('attendance.index');
+    Route::put('requests/{staffRequest}', [RequestsController::class, 'update'])->name('requests.update');
 });
 
 // Public pages that staff open from an email

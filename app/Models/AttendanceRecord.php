@@ -23,14 +23,20 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable|null $clocked_out_at
  * @property int|null $clock_in_distance_metres
  * @property int|null $clock_out_distance_metres
+ * @property bool $is_clock_in_provisional sent as a request, waiting for the owner
+ * @property bool $is_clock_out_provisional
+ * @property CarbonImmutable|null $rejected_at the owner rejected the whole record, so it never counts
  * @property-read Staff $staff
  * @property-read Location $location
  * @property-read Shift|null $shift
  * @property-read Collection<int, AttendanceBreak> $breaks
  */
-#[Fillable(['staff_id', 'location_id', 'shift_id', 'day', 'is_open', 'clocked_in_at', 'clocked_out_at', 'clock_in_distance_metres', 'clock_out_distance_metres'])]
+#[Fillable(['staff_id', 'location_id', 'shift_id', 'day', 'is_open', 'clocked_in_at', 'clocked_out_at', 'clock_in_distance_metres', 'clock_out_distance_metres', 'is_clock_in_provisional', 'is_clock_out_provisional', 'rejected_at'])]
 class AttendanceRecord extends Model
 {
+    /** @var array<string, mixed> */
+    protected $attributes = ['is_clock_in_provisional' => false, 'is_clock_out_provisional' => false];
+
     /**
      * @return BelongsTo<Staff, $this>
      */
@@ -89,6 +95,9 @@ class AttendanceRecord extends Model
             'is_open' => 'boolean',
             'clocked_in_at' => UtcDateTime::class,
             'clocked_out_at' => UtcDateTime::class,
+            'is_clock_in_provisional' => 'boolean',
+            'is_clock_out_provisional' => 'boolean',
+            'rejected_at' => UtcDateTime::class,
         ];
     }
 }

@@ -34,49 +34,18 @@ class ClockService
      */
     public function clockIn(Staff $staff, array $position, bool $withoutShift): void
     {
-        $forgotten = $this->openRecord($staff);
+        $this->startRecord($staff, $position, $withoutShift, null, isProvisional: false);
+    }
 
-        if ($forgotten && ! $this->isPastFinish($forgotten)) {
-            return;
-        }
-
-        $shift = $this->shiftToStart($staff, $position);
-
-        if ($forgotten && ! $shift) {
-            return;
-        }
-
-        if (! $shift && $upcoming = $this->upcomingShift($staff)) {
-            $this->refuse('too_early', "You can clock in from {$this->opensAt($upcoming)->format('g:ia')}.");
-        }
-
-        if (! $shift && ! $withoutShift) {
-            $this->refuse('no_shift', 'You have no shift to clock in to.');
-        }
-
-        $location = $shift->location ?? $this->nearest($staff->locations->where('is_active', true), $position)
-            ?? $this->refuse('no_shift', 'You are not assigned to a location. Ask your manager.');
-        $this->checkPosition($location, $position);
-
-        try {
-            DB::transaction(function () use ($staff, $forgotten, $shift, $location, $position) {
-                // It keeps its missing clock-out, for the owner to correct.
-                $forgotten?->breaks()->update(['is_open' => null]);
-                $forgotten?->update(['is_open' => null]);
-
-                AttendanceRecord::query()->create([
-                    'staff_id' => $staff->id,
-                    'location_id' => $location->id,
-                    'shift_id' => $shift?->id,
-                    'day' => $shift->day ?? today(),
-                    'is_open' => true,
-                    'clocked_in_at' => now(),
-                    'clock_in_distance_metres' => $location->distanceTo($position['latitude'], $position['longitude']),
-                ]);
-            });
-        } catch (UniqueConstraintViolationException) {
-            // The other half of a double tap got here first.
-        }
+    /**
+     * For a request after the location check failed. The position may be missing.
+     *
+     * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
+     * @return AttendanceRecord|null null if the person was already clocked in
+     */
+    public function clockInProvisionally(Staff $staff, ?array $position, bool $withoutShift, ?int $locationId): ?AttendanceRecord
+    {
+        return $this->startRecord($staff, $position, $withoutShift, $locationId, isProvisional: true);
     }
 
     /**
@@ -88,20 +57,30 @@ class ClockService
     {
         $record = $this->openRecord($staff);
 
-        if (! $record) {
-            return;
+        if ($record) {
+            $this->checkPosition($record->location, $position);
+            $this->finishRecord($record, $position, isProvisional: false);
+        }
+    }
+
+    /**
+     * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
+     * @return AttendanceRecord|null null if the person had already clocked out
+     */
+    public function clockOutProvisionally(Staff $staff, ?array $position): ?AttendanceRecord
+    {
+        $record = $this->openRecord($staff);
+
+        if ($record) {
+            $this->finishRecord($record, $position, isProvisional: true);
         }
 
-        $this->checkPosition($record->location, $position);
+        return $record;
+    }
 
-        DB::transaction(function () use ($staff, $record, $position) {
-            $this->endBreak($staff);
-            $record->update([
-                'is_open' => null,
-                'clocked_out_at' => now(),
-                'clock_out_distance_metres' => $record->location->distanceTo($position['latitude'], $position['longitude']),
-            ]);
-        });
+    public function isClockedIn(Staff $staff): bool
+    {
+        return $this->openRecord($staff) !== null;
     }
 
     public function startBreak(Staff $staff): void
@@ -122,7 +101,7 @@ class ClockService
      * What the Home screen shows. The app doesn't work anything out itself.
      * While a finished shift is still open, `shift` is the next one if it can be started.
      *
-     * @return array{situation: string, record: array<string, mixed>|null, shift: array<string, mixed>|null}
+     * @return array{situation: string, record: array<string, mixed>|null, shift: array<string, mixed>|null, locations: mixed}
      */
     public function home(Staff $staff): array
     {
@@ -147,7 +126,78 @@ class ClockService
                 'location' => $shift->location->name,
                 'opens_at' => $this->opensAt($shift)->format('H:i'),
             ] : null,
+            'locations' => $staff->locations->where('is_active', true)->values()->map->only(['id', 'name']),
         ];
+    }
+
+    /**
+     * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
+     */
+    private function startRecord(Staff $staff, ?array $position, bool $withoutShift, ?int $locationId, bool $isProvisional): ?AttendanceRecord
+    {
+        $forgotten = $this->openRecord($staff);
+
+        if ($forgotten && ! $this->isPastFinish($forgotten)) {
+            return null;
+        }
+
+        $shift = $this->shiftToStart($staff, $position, $locationId);
+
+        if ($forgotten && ! $shift) {
+            return null;
+        }
+
+        if (! $shift && $upcoming = $this->upcomingShift($staff)) {
+            $this->refuse('too_early', "You can clock in from {$this->opensAt($upcoming)->format('g:ia')}.");
+        }
+
+        if (! $shift && ! $withoutShift) {
+            $this->refuse('no_shift', 'You have no shift to clock in to.');
+        }
+
+        $location = $shift->location ?? $this->chooseLocation($staff->locations->where('is_active', true), $position, $locationId);
+
+        if (! $isProvisional && $position) {
+            $this->checkPosition($location, $position);
+        }
+
+        try {
+            return DB::transaction(function () use ($staff, $forgotten, $shift, $location, $position, $isProvisional) {
+                // It keeps its missing clock-out, for the owner to correct.
+                $forgotten?->breaks()->update(['is_open' => null]);
+                $forgotten?->update(['is_open' => null]);
+
+                return AttendanceRecord::query()->create([
+                    'staff_id' => $staff->id,
+                    'location_id' => $location->id,
+                    'shift_id' => $shift?->id,
+                    'day' => $shift->day ?? today(),
+                    'is_open' => true,
+                    'clocked_in_at' => now(),
+                    'clock_in_distance_metres' => $this->distance($location, $position),
+                    'is_clock_in_provisional' => $isProvisional,
+                ]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            // The other half of a double tap got here first.
+            return null;
+        }
+    }
+
+    /**
+     * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
+     */
+    private function finishRecord(AttendanceRecord $record, ?array $position, bool $isProvisional): void
+    {
+        DB::transaction(function () use ($record, $position, $isProvisional) {
+            $this->endBreak($record->staff);
+            $record->update([
+                'is_open' => null,
+                'clocked_out_at' => now(),
+                'clock_out_distance_metres' => $this->distance($record->location, $position),
+                'is_clock_out_provisional' => $isProvisional,
+            ]);
+        });
     }
 
     private function openRecord(Staff $staff): ?AttendanceRecord
@@ -168,6 +218,7 @@ class ClockService
         return AttendanceRecord::query()
             ->where('staff_id', $staff->id)
             ->where('clocked_out_at', '>=', today()->utc())
+            ->whereNull('rejected_at')
             ->orderByDesc('clocked_out_at')
             ->first();
     }
@@ -201,14 +252,19 @@ class ClockService
     /**
      * When shifts overlap, the one where the person is standing.
      *
-     * @param  array{latitude: float, longitude: float, accuracy: float}  $position
+     * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
      */
-    private function shiftToStart(Staff $staff, array $position): ?Shift
+    private function shiftToStart(Staff $staff, ?array $position, ?int $locationId): ?Shift
     {
         $shifts = $this->shiftsReadyToStart($staff);
-        $nearest = $this->nearest($shifts->pluck('location')->unique('id'), $position);
 
-        return $shifts->firstWhere('location_id', $nearest?->id);
+        if ($shifts->isEmpty()) {
+            return null;
+        }
+
+        $location = $this->chooseLocation($shifts->pluck('location')->unique('id'), $position, $locationId);
+
+        return $shifts->firstWhere('location_id', $location->id);
     }
 
     private function nextShift(Staff $staff): ?Shift
@@ -234,12 +290,31 @@ class ClockService
     }
 
     /**
-     * @param  iterable<Location>  $locations
-     * @param  array{latitude: float, longitude: float, accuracy: float}  $position
+     * The one they chose, the nearest, or the only one. Never a guess.
+     *
+     * @param  Collection<int, Location>|\Illuminate\Support\Collection<int, Location>  $locations
+     * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
      */
-    private function nearest(iterable $locations, array $position): ?Location
+    private function chooseLocation(\Illuminate\Support\Collection $locations, ?array $position, ?int $locationId): Location
     {
-        return collect($locations)->sortBy(fn (Location $location) => $location->distanceTo($position['latitude'], $position['longitude']))->first();
+        if ($locations->isEmpty()) {
+            $this->refuse('no_shift', 'You are not assigned to a location. Ask your manager.');
+        }
+
+        return match (true) {
+            $locationId !== null => $locations->firstWhere('id', $locationId),
+            $position !== null => $locations->sortBy(fn (Location $location) => $this->distance($location, $position))->first(),
+            $locations->count() === 1 => $locations->first(),
+            default => null,
+        } ?? $this->refuse('location_id', 'Choose which location you are at.');
+    }
+
+    /**
+     * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
+     */
+    private function distance(Location $location, ?array $position): ?int
+    {
+        return $position ? $location->distanceTo($position['latitude'], $position['longitude']) : null;
     }
 
     /**
@@ -279,6 +354,7 @@ class ClockService
             'shift' => $record->shift ? $this->describeShift($record->shift) : null,
             'clocked_in' => $record->clocked_in_at->format('H:i'),
             'clocked_out' => $record->clocked_out_at?->format('H:i'),
+            'is_waiting' => $record->is_clock_in_provisional || $record->is_clock_out_provisional,
             'worked_minutes' => $record->workedMinutes(),
             'breaks' => $record->breaks->map(fn (AttendanceBreak $break) => [
                 'start' => $break->started_at->format('H:i'),

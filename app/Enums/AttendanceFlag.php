@@ -12,6 +12,7 @@ enum AttendanceFlag: string
     case MissedClockOut = 'missed_clock_out';
     case BreakNotRecorded = 'break_not_recorded';
     case Unscheduled = 'unscheduled';
+    case LocationNotConfirmed = 'location_not_confirmed';
 
     public function label(): string
     {
@@ -24,6 +25,7 @@ enum AttendanceFlag: string
             self::MissedClockOut => 'Missed clock-out',
             self::BreakNotRecorded => 'Break not recorded',
             self::Unscheduled => 'Unscheduled',
+            self::LocationNotConfirmed => 'Location not confirmed',
         };
     }
 }

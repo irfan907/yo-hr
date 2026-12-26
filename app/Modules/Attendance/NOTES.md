@@ -39,6 +39,15 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Absent: a published shift finished with no clock-in. It has no record, only a row in the list.
 - Seconds are ignored everywhere.
 
+### Requests
+
+- Staff report a forgotten clock-in or clock-out, a wrong break or something else, with the day, the correct time and a message.
+- When the location check fails, they can send the clock-in or clock-out as a request. The time is saved at once and marked provisional, and they carry on as normal.
+- Accepting a time request changes the record. If the owner changes the time first, the request says Changed.
+- Accepting a break or other request changes nothing by itself. The owner corrects the record.
+- Rejecting a provisional clock-out leaves the record incomplete. Rejecting a provisional clock-in rejects the whole record: it is kept, never counts, and the shift is free again.
+- A forgotten clock-in with no record makes one for that day's shift.
+
 ### Today
 
 - The first screen after login. It refreshes every 30 seconds.
@@ -55,9 +64,10 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - AttendanceController.php: the owner's Today and Attendance screens
 - AttendanceService.php: flags, statuses, Today and the list
 - app/Enums: AttendanceFlag, RecordStatus
-- Models: AttendanceRecord, AttendanceBreak
+- Models: AttendanceRecord, AttendanceBreak, StaffRequest
 - Pages: resources/js/pages/attendance (today, index)
-- Tests: tests/Feature/ClockTest.php (app), tests/Feature/AttendanceTest.php (owner)
+- Tests: tests/Feature/ClockTest.php (app), tests/Feature/AttendanceTest.php (owner), tests/Feature/RequestTest.php
+- RequestAppController.php, RequestsController.php, RequestService.php: staff requests and the owner's answers
 
 ## App routes
 
@@ -65,7 +75,9 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - `POST /api/clock-in`: `latitude`, `longitude`, `accuracy`, `without_shift`
 - `POST /api/clock-out`: `latitude`, `longitude`, `accuracy`
 - `POST /api/break/start` and `POST /api/break/end`: no input
-- A refusal is a 422 whose error key says why: `too_early`, `too_far`, `inaccurate` or `no_shift`.
+- `GET /api/requests`, `POST /api/requests`: `type`, `day`, `time`, `message`
+- `POST /api/requests/location`: `action` (`clock-in` or `clock-out`), the position if known, `without_shift`, `location_id`, `message`
+- A refusal is a 422 whose error key says why: `too_early`, `too_far`, `inaccurate`, `no_shift` or `location_id` (choose a location).
 
 ## Works with
 
