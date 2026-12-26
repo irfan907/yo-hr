@@ -26,6 +26,7 @@ class AttendanceController extends Controller
             'locationId' => $locationId,
             'locations' => Location::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'groups' => $this->attendanceService->today($locationId),
+            'requests' => $this->attendanceService->openRequests($locationId),
             'toCheck' => $this->attendanceService->toCheck($locationId),
         ]);
     }

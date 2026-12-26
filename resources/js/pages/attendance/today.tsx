@@ -1,4 +1,5 @@
 import { Head, Link, router, usePoll } from '@inertiajs/react';
+import { useState } from 'react';
 import Heading from '@/components/heading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -11,6 +12,8 @@ import {
 } from '@/components/ui/select';
 import { formatShortDay, formatTime, formatTimes } from '@/lib/format';
 import type { AttendanceRow } from '@/pages/attendance/index';
+import RequestDialog from '@/pages/attendance/request-dialog';
+import type { OpenRequest } from '@/pages/attendance/request-dialog';
 import { home } from '@/routes';
 import { index as attendance } from '@/routes/attendance';
 import { index as rota } from '@/routes/rota';
@@ -31,6 +34,7 @@ type Props = {
     locationId: number | null;
     locations: { id: number; name: string }[];
     groups: Record<Group, AttendanceRow[]>;
+    requests: OpenRequest[];
     toCheck: AttendanceRow[];
 };
 
@@ -59,8 +63,10 @@ export default function Today({
     locationId,
     locations,
     groups,
+    requests,
     toCheck,
 }: Props) {
+    const [answering, setAnswering] = useState<OpenRequest | null>(null);
     usePoll(30_000);
 
     const shownGroups = (Object.keys(groupTitles) as Group[]).filter(
@@ -153,6 +159,41 @@ export default function Today({
                     </div>
                 )}
 
+                {requests.length > 0 && (
+                    <section className="mt-8" aria-labelledby="requests">
+                        <h2 id="requests" className="mb-3 font-medium">
+                            Requests
+                        </h2>
+                        <ul className="rounded-lg border text-sm">
+                            {requests.map((request) => (
+                                <li
+                                    key={request.id}
+                                    className="border-b last:border-b-0"
+                                >
+                                    <button
+                                        type="button"
+                                        onClick={() => setAnswering(request)}
+                                        className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left hover:bg-muted"
+                                    >
+                                        <span className="w-24 text-muted-foreground">
+                                            {formatShortDay(request.day)}
+                                        </span>
+                                        <span className="font-medium">
+                                            {request.staff}
+                                        </span>
+                                        <span>{request.type}</span>
+                                        {request.message && (
+                                            <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                                                {request.message}
+                                            </span>
+                                        )}
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
+
                 {toCheck.length > 0 && (
                     <section className="mt-8" aria-labelledby="to-check">
                         <h2 id="to-check" className="mb-3 font-medium">
@@ -199,6 +240,14 @@ export default function Today({
                     </section>
                 )}
             </div>
+
+            {answering && (
+                <RequestDialog
+                    key={answering.id}
+                    request={answering}
+                    onClose={() => setAnswering(null)}
+                />
+            )}
         </>
     );
 }

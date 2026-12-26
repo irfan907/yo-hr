@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Attendance\ClockAppController;
+use App\Modules\Attendance\RequestAppController;
 use App\Modules\Rota\RotaAppController;
 use App\Modules\Staff\StaffAppController;
 use Illuminate\Support\Facades\Route;
@@ -25,5 +26,8 @@ Route::middleware('auth:staff')->group(function () {
     Route::post('clock-out', [ClockAppController::class, 'clockOut']);
     Route::post('break/start', [ClockAppController::class, 'startBreak']);
     Route::post('break/end', [ClockAppController::class, 'endBreak']);
+    Route::get('requests', [RequestAppController::class, 'index']);
+    Route::post('requests', [RequestAppController::class, 'store']);
+    Route::post('requests/location', [RequestAppController::class, 'storeLocation']);
     Route::get('rota', [RotaAppController::class, 'index']);
 });

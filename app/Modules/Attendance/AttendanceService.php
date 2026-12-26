@@ -4,13 +4,17 @@ namespace App\Modules\Attendance;
 
 use App\Enums\AttendanceFlag;
 use App\Enums\RecordStatus;
+use App\Enums\RequestStatus;
 use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
 use App\Models\BusinessSetting;
+use App\Models\ChangeLog;
 use App\Models\Shift;
+use App\Models\StaffRequest;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 /**
  * What the owner sees: flags, statuses and the attendance list.
@@ -91,6 +95,35 @@ class AttendanceService
     }
 
     /**
+     * Requests waiting for an answer, oldest first. One without a record shows for every
+     * location that person works at.
+     *
+     * @return Collection<int, covariant array<string, mixed>>
+     */
+    public function openRequests(?int $locationId): Collection
+    {
+        return StaffRequest::query()
+            ->where('status', RequestStatus::Waiting)
+            ->when($locationId, fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                ->whereRelation('attendanceRecord', 'location_id', $locationId)
+                ->orWhere(fn (Builder $query) => $query
+                    ->whereNull('attendance_record_id')
+                    ->whereRelation('staff.locations', 'locations.id', $locationId))))
+            ->with(['staff', 'attendanceRecord' => ['staff', 'location', 'shift', 'breaks']])
+            ->oldest('id')
+            ->get()
+            ->toBase()
+            ->map(fn (StaffRequest $request) => [
+                ...$request->only(['id', 'time', 'message']),
+                'type' => $request->type->label(),
+                'sets_time' => $request->type->setsTime(),
+                'staff' => $request->staff->name,
+                'day' => $request->day->toDateString(),
+                'record' => $request->attendanceRecord ? $this->describe($request->attendanceRecord) : null,
+            ]);
+    }
+
+    /**
      * Finished or incomplete records the owner should look at, oldest first.
      *
      * @return Collection<int, array<string, mixed>>
@@ -115,6 +148,10 @@ class AttendanceService
      */
     public function flags(AttendanceRecord $record): array
     {
+        if ($record->rejected_at) {
+            return [];
+        }
+
         $shift = $record->shift;
         $clockedIn = $record->clocked_in_at->startOfMinute();
         $clockedOut = $record->clocked_out_at?->startOfMinute();
@@ -127,6 +164,7 @@ class AttendanceService
             AttendanceFlag::MissedClockOut->value => ($record->clocked_out_at ?? now())->gte($this->clockOutLimit($record)),
             AttendanceFlag::BreakNotRecorded->value => $shift && $clockedOut && $shift->planned_break_minutes > 0 && $record->breaks->isEmpty(),
             AttendanceFlag::Unscheduled->value => $shift === null,
+            AttendanceFlag::LocationNotConfirmed->value => $record->is_clock_in_provisional || $record->is_clock_out_provisional,
         ]));
 
         return array_map(AttendanceFlag::from(...), $values);
@@ -135,10 +173,77 @@ class AttendanceService
     public function status(AttendanceRecord $record): RecordStatus
     {
         return match (true) {
+            $record->rejected_at !== null => RecordStatus::Rejected,
             $record->clocked_out_at !== null => RecordStatus::Ready,
             $record->is_open && now()->lt($this->clockOutLimit($record)) => RecordStatus::Open,
             default => RecordStatus::Incomplete,
         };
+    }
+
+    /**
+     * Change a clock-in or clock-out. The old times stay in the change log.
+     */
+    public function correctTimes(AttendanceRecord $record, CarbonImmutable $clockedIn, ?CarbonImmutable $clockedOut, string $reason): void
+    {
+        if ($clockedIn->isFuture() || $clockedOut?->isFuture()) {
+            throw ValidationException::withMessages(['time' => 'The time can’t be in the future.']);
+        }
+
+        if ($clockedOut?->lte($clockedIn)) {
+            throw ValidationException::withMessages(['time' => 'The clock-out must be after the clock-in.']);
+        }
+
+        $record->fill(['clocked_in_at' => $clockedIn, 'clocked_out_at' => $clockedOut]);
+
+        // The owner has now set these times, so nothing is waiting any more.
+        if ($record->isDirty('clocked_in_at')) {
+            $record->is_clock_in_provisional = false;
+        }
+
+        if ($record->isDirty('clocked_out_at')) {
+            $record->is_clock_out_provisional = false;
+            $record->is_open = null;
+        }
+
+        $this->saveWithLog($record, 'attendance.corrected', $reason);
+    }
+
+    /**
+     * Accept a time sent after a failed location check, exactly as it was recorded.
+     */
+    public function confirmTime(AttendanceRecord $record, bool $isClockIn): void
+    {
+        $record->fill([$isClockIn ? 'is_clock_in_provisional' : 'is_clock_out_provisional' => false]);
+        $this->saveWithLog($record, 'attendance.time_accepted', null);
+    }
+
+    /**
+     * The clock-out didn't happen as sent, so the owner has to add the real one.
+     */
+    public function rejectClockOut(AttendanceRecord $record, ?string $reason): void
+    {
+        $record->fill(['clocked_out_at' => null, 'is_clock_out_provisional' => false]);
+        $this->saveWithLog($record, 'attendance.time_rejected', $reason);
+    }
+
+    /**
+     * The person wasn't at work. The record is kept but never counts, and the shift is free again.
+     */
+    public function rejectRecord(AttendanceRecord $record, ?string $reason): void
+    {
+        $record->breaks()->update(['is_open' => null]);
+        $record->fill(['rejected_at' => now(), 'is_open' => null, 'shift_id' => null]);
+        $this->saveWithLog($record, 'attendance.rejected', $reason);
+    }
+
+    private function saveWithLog(AttendanceRecord $record, string $action, ?string $reason): void
+    {
+        $changed = array_keys($record->getDirty());
+        $old = array_intersect_key($record->getRawOriginal(), array_flip($changed));
+        $record->save();
+
+        // Times in the log are in UTC, as in the database.
+        ChangeLog::record($record, $action, $old, array_intersect_key($record->getAttributes(), array_flip($changed)), $reason);
     }
 
     /**
