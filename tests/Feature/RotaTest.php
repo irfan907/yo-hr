@@ -219,3 +219,75 @@ test('a location cannot be taken off someone with future shifts there', function
         'name' => $staff->name, 'email' => $staff->email, 'start_date' => '2026-01-01', 'location_ids' => [makeLocation('Other')->id],
     ])->assertSessionHasErrors('location_ids');
 });
+
+test('staff see a shift only after its week is published for its location', function () {
+    $highStreet = makeLocation();
+    $stationRoad = makeLocation('Station Road');
+    $sam = makeStaff(location: $highStreet);
+    $sam->locations()->attach($stationRoad);
+    $priya = makeStaff('Priya Patel', location: $highStreet);
+    $this->post(route('shifts.store'), shiftInput($sam, ['location_id' => $highStreet->id, 'start' => '22:00', 'end' => '06:00', 'note' => 'Lock up']));
+    $this->post(route('shifts.store'), shiftInput($sam, ['location_id' => $stationRoad->id, 'day' => '2026-12-30']));
+    $this->put(route('rota.off'), ['staff_id' => $sam->id, 'day' => '2027-01-01', 'is_off' => true]);
+    $calendar = fn (Staff $staff) => $this->actingAs($staff, 'staff')->getJson('/api/rota')->assertOk()->json('weeks');
+
+    $week = $calendar($sam)[0];
+    expect($week['is_published'])->toBeFalse()
+        ->and($week['unpublished_locations'])->toBe(['High Street', 'Station Road'])
+        ->and(collect($week['days'])->pluck('shifts')->flatten(1))->toBeEmpty()
+        ->and(collect($week['days'])->where('is_off', true))->toBeEmpty();
+
+    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $highStreet->id])->assertSessionHasNoErrors();
+
+    $weeks = $calendar($sam);
+    expect($weeks)->toHaveCount(4)
+        ->and($weeks[0]['is_published'])->toBeTrue()
+        ->and($weeks[0]['unpublished_locations'])->toBe(['Station Road'])
+        ->and($weeks[0]['days'][1]['shifts'][0])->toMatchArray(['start' => '22:00', 'end' => '06:00', 'is_overnight' => true, 'location' => 'High Street', 'note' => 'Lock up'])
+        ->and($weeks[0]['days'][2]['shifts'])->toBe([])
+        ->and($weeks[0]['days'][4]['is_off'])->toBeTrue()
+        ->and($weeks[1]['is_published'])->toBeFalse();
+
+    // Someone else at the same location sees empty days, not Sam's shift.
+    $week = $calendar($priya)[0];
+    expect($week['is_published'])->toBeTrue()
+        ->and(collect($week['days'])->pluck('shifts')->flatten(1))->toBeEmpty();
+});
+
+test('changes to a published week are visible straight away', function () {
+    $staff = makeStaff();
+    $locationId = $staff->locations->first()->id;
+    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $locationId]);
+
+    $this->post(route('shifts.store'), shiftInput($staff));
+    $shift = Shift::sole();
+    expect($shift->published_at)->not->toBeNull();
+
+    $this->put(route('shifts.update', $shift), shiftInput($staff, ['start' => '10:00']));
+    $this->actingAs($staff, 'staff')->getJson('/api/rota')->assertJsonPath('weeks.0.days.1.shifts.0.start', '10:00');
+
+    // The next week isn't published, so moving the shift there hides it.
+    $this->put(route('shifts.update', $shift), shiftInput($staff, ['day' => '2027-01-05']));
+    expect($shift->refresh()->published_at)->toBeNull();
+});
+
+test('copied shifts stay drafts in a published week until it is published again', function () {
+    $staff = makeStaff();
+    $locationId = $staff->locations->first()->id;
+    $this->post(route('shifts.store'), shiftInput($staff, ['day' => '2026-12-22']));
+    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $locationId]);
+    $this->post(route('rota.copy'), ['week' => '2026-12-28']);
+    $copy = Shift::query()->latest('id')->first();
+
+    $this->put(route('shifts.update', $copy), shiftInput($staff, ['end' => '16:00']));
+    expect($copy->refresh()->published_at)->toBeNull();
+    $this->get(route('rota.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('locations.0.is_published', true)->where('locations.0.draft_count', 1)->where('shifts.0.is_draft', true));
+
+    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $locationId]);
+    expect($copy->refresh()->published_at)->not->toBeNull();
+});
+
+test('an owner session cannot open the staff app calendar', function () {
+    $this->getJson('/api/rota')->assertUnauthorized();
+});
