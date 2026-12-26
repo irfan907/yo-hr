@@ -9,6 +9,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 1. `php artisan owner:create` creates the only owner login. There is no public sign-up.
 2. One `business_settings` row holds everything. Until it is saved, `BusinessSetting::current()` returns the starting values.
 3. The brand name and logo are shared with every admin page, including login, by `HandleInertiaRequests`.
+4. The sun or moon button at the top right of every admin page switches between light, dark and same as the device. The choice is kept in that browser, not in the database.
 
 ## Rules
 
@@ -29,6 +30,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 - Models: BusinessSetting, Location
 - Currency list: app/Enums/Currency.php
 - Pages: resources/js/pages/business/settings.tsx, resources/js/pages/business/locations.tsx
+- Light and dark switch: resources/js/components/appearance-menu.tsx
 - Owner's own email and password: app/Http/Controllers/Settings (from the starter kit)
 - Owner creation: routes/console.php
 - Tests: tests/Feature/BusinessTest.php, tests/Feature/BackupTest.php, tests/Feature/Auth, tests/Feature/Settings
