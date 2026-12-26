@@ -30,6 +30,12 @@ Public: `GET /api/brand`, `GET /api/invites/{code}`, `POST /api/invites/{code}/a
 
 With a staff token: `GET /api/me`, `POST /api/logout`
 
+## Phone notifications
+
+- `POST /api/push-token` saves where to send a phone's notifications. It is kept on that phone's login, so signing out or ending access stops them.
+- app/Notifications/StaffAlert.php is the message. PushChannel.php sends it through Expo's push service, from the queue.
+- Messages contain times and location names, because they pass through Expo, Apple and Google. They never contain pay, reasons or other people's names.
+
 ## Files
 
 - StaffController.php: staff list, record, pay changes and status

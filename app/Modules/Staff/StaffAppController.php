@@ -77,6 +77,17 @@ class StaffAppController extends Controller
         return response()->json($staff->only(['name', 'email']));
     }
 
+    /**
+     * Where to send this phone's notifications.
+     */
+    public function savePushToken(Request $request, #[CurrentUser('staff')] Staff $staff): JsonResponse
+    {
+        $validated = $request->validate(['push_token' => ['required', 'string', 'max:255', 'regex:/^Expo(nent)?PushToken\[[^\]]+\]$/']]);
+        $this->loginService->savePushToken($staff->currentAccessToken(), $validated['push_token']);
+
+        return response()->json(status: 204);
+    }
+
     public function logout(#[CurrentUser('staff')] Staff $staff): JsonResponse
     {
         $staff->currentAccessToken()->delete();

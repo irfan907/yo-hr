@@ -24,13 +24,14 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 
 - BusinessSettingsController.php: the brand and attendance settings screen
 - LocationsController.php: the locations screen
+- BackupService.php: backs up and restores, used by the commands in app/Console/Commands
 - TestTools.php, TestToolsController.php: pretend another time or place on a test copy
 - Models: BusinessSetting, Location
 - Currency list: app/Enums/Currency.php
 - Pages: resources/js/pages/business/settings.tsx, resources/js/pages/business/locations.tsx
 - Owner's own email and password: app/Http/Controllers/Settings (from the starter kit)
 - Owner creation: routes/console.php
-- Tests: tests/Feature/BusinessTest.php, tests/Feature/Auth, tests/Feature/Settings
+- Tests: tests/Feature/BusinessTest.php, tests/Feature/BackupTest.php, tests/Feature/Auth, tests/Feature/Settings
 
 ## Works with
 
@@ -43,7 +44,16 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 
 - On by default when `APP_ENV=local`. On another test copy, set `TEST_TOOLS=true`. They are always off in production.
 - Pretend time moves the server's clock for every admin page and app request. Logins keep the real time.
+- Notifications are also written to storage/logs/laravel.log, so they can be checked without a phone.
 - Pretend place replaces where every phone says it is.
+
+## Backups
+
+- `php artisan backup:create` runs every day at 3:30am. It puts the database and uploaded files in one zip and keeps the newest 30.
+- Backups go to the disk named in `BACKUP_DISK`. The starting value, `local`, is on the same server, so the live copy needs another disk.
+- To restore: `php artisan down`, `php artisan backup:restore`, `php artisan migrate`, `php artisan up`. The data being replaced is backed up first.
+- A restore also brings back old logins. Check that anyone whose access ended since the backup is still inactive.
+- This works with SQLite only. On another database, use its own backup tool.
 
 ## Decisions
 

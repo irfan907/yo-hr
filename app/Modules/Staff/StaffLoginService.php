@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class StaffLoginService
 {
@@ -105,6 +106,15 @@ class StaffLoginService
     public function endAccess(Staff $staff): void
     {
         $staff->tokens()->delete();
+    }
+
+    /**
+     * A phone belongs to whoever signed in on it last, so nobody gets another person's notifications.
+     */
+    public function savePushToken(PersonalAccessToken $login, string $pushToken): void
+    {
+        PersonalAccessToken::query()->where('push_token', $pushToken)->whereKeyNot($login->id)->update(['push_token' => null]);
+        $login->forceFill(['push_token' => $pushToken])->save();
     }
 
     private function hash(string $code): string

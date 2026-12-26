@@ -10,6 +10,7 @@ use App\Models\Shift;
 use App\Models\Staff;
 use App\Models\StaffRequest;
 use App\Modules\Pay\PayService;
+use App\Notifications\StaffAlert;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -200,6 +201,11 @@ class RequestService
     {
         $request->fill(['status' => $status, 'owner_note' => $note, 'answered_at' => now()])->save();
         ChangeLog::record($request, 'request answered', ['status' => RequestStatus::Waiting->value], ['status' => $status->value], $note);
+        $request->staff->notify(new StaffAlert(
+            'Your request was answered',
+            "{$request->type->label()}, {$request->day->format('D j M')}: {$status->value}.",
+            'requests',
+        ));
     }
 
     private function refuseIfAnswered(StaffRequest $request): void

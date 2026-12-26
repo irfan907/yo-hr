@@ -20,13 +20,14 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property int $planned_break_minutes
  * @property string|null $note
  * @property CarbonImmutable|null $published_at null while only the owner can see it
+ * @property CarbonImmutable|null $start_reminded_at
  * @property-read Staff $staff
  * @property-read Location $location
  * @property-read AttendanceRecord|null $attendanceRecord
  *
  * @method static Builder<self> inWeek(CarbonImmutable $monday)
  */
-#[Fillable(['staff_id', 'location_id', 'day', 'starts_at', 'ends_at', 'planned_break_minutes', 'note', 'published_at'])]
+#[Fillable(['staff_id', 'location_id', 'day', 'starts_at', 'ends_at', 'planned_break_minutes', 'note', 'published_at', 'start_reminded_at'])]
 class Shift extends Model
 {
     /**
@@ -85,6 +86,7 @@ class Shift extends Model
             'ends_at' => UtcDateTime::class,
             'planned_break_minutes' => 'integer',
             'published_at' => UtcDateTime::class,
+            'start_reminded_at' => UtcDateTime::class,
         ];
     }
 }

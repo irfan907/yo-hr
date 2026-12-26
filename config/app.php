@@ -81,6 +81,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Backup Disk
+    |--------------------------------------------------------------------------
+    |
+    | The disk from config/filesystems.php that daily backups are saved on. On
+    | the live copy use one away from the server, or losing it loses both.
+    |
+    */
+
+    'backup_disk' => env('BACKUP_DISK', 'local'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------
     |
