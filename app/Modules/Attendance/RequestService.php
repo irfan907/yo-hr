@@ -9,6 +9,7 @@ use App\Models\ChangeLog;
 use App\Models\Shift;
 use App\Models\Staff;
 use App\Models\StaffRequest;
+use App\Modules\Pay\PayService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +20,7 @@ use Illuminate\Validation\ValidationException;
  */
 class RequestService
 {
-    public function __construct(private ClockService $clockService, private RecordService $recordService) {}
+    public function __construct(private ClockService $clockService, private RecordService $recordService, private PayService $payService) {}
 
     /**
      * @param  array{type: RequestType, day: string, time: string|null, message: string|null}  $details
@@ -142,6 +143,7 @@ class RequestService
             'clocked_in_at' => $this->timeNear($shift->day, $time, $shift->starts_at),
         ]);
         ChangeLog::record($record, 'record added', null, ['clocked_in_at' => $record->getAttributes()['clocked_in_at']], $reason);
+        $this->payService->clearOvertimeApproval($record);
 
         return $record;
     }

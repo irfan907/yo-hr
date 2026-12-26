@@ -6,6 +6,7 @@ use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
 use App\Models\ChangeLog;
 use App\Models\Shift;
+use App\Modules\Pay\PayService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,7 @@ use Illuminate\Validation\ValidationException;
  */
 class RecordService
 {
-    public function __construct(private AttendanceService $attendanceService) {}
+    public function __construct(private AttendanceService $attendanceService, private PayService $payService) {}
 
     /**
      * The owner's correction of a whole record, breaks included.
@@ -74,6 +75,7 @@ class RecordService
                 ...array_intersect_key($record->getAttributes(), array_flip(['clocked_in_at', 'clocked_out_at'])),
                 'breaks' => $breaks,
             ], $times['reason']);
+            $this->payService->clearOvertimeApproval($record);
 
             return $record;
         });
@@ -108,6 +110,7 @@ class RecordService
         $old = ['approved_at' => $record->getRawOriginal('approved_at')];
         $record->update(['approved_at' => null]);
         ChangeLog::record($record, 'record reopened', $old, ['approved_at' => null], $reason);
+        $this->payService->clearOvertimeApproval($record);
     }
 
     /**

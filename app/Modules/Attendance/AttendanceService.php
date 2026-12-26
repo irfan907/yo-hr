@@ -296,6 +296,7 @@ class AttendanceService
             ->get();
 
         return [
+            'overtime' => $this->describeOvertime($staff, $monday),
             'counted_minutes' => (int) $records->sum(fn (AttendanceRecord $record) => $this->payService->countedMinutes($record)),
             'records' => $records->map(fn (AttendanceRecord $record) => [
                 ...array_intersect_key($this->describe($record), array_flip([
@@ -340,6 +341,33 @@ class AttendanceService
         }
 
         return $changes;
+    }
+
+    /**
+     * For staff: how much overtime they worked and what the owner decided.
+     *
+     * @return array{minutes: int, status: string, approved_minutes: int|null}|null
+     */
+    private function describeOvertime(Staff $staff, CarbonImmutable $monday): ?array
+    {
+        $week = $this->payService->weekOvertime($staff, $monday);
+        // When the pay type changed that week, the owner decides the overtime.
+        $minutes = $week['worked_minutes'] ?? $week['approved_minutes'] ?? 0;
+
+        if (! $week || $minutes === 0) {
+            return null;
+        }
+
+        return [
+            'minutes' => $minutes,
+            'approved_minutes' => $week['approved_minutes'],
+            'status' => match (true) {
+                $week['approved_minutes'] === null => 'Waiting',
+                $week['approved_minutes'] === 0 => 'Not approved',
+                $week['approved_minutes'] < $minutes => 'Partly approved',
+                default => 'Approved',
+            },
+        ];
     }
 
     /**

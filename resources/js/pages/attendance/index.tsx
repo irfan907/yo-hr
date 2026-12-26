@@ -1,8 +1,9 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import RecordsController from '@/actions/App/Modules/Attendance/RecordsController';
 import Heading from '@/components/heading';
+import PeriodNav from '@/components/period-nav';
+import type { Period } from '@/components/period-nav';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -13,13 +14,9 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import {
-    formatMinutes,
-    formatMonth,
-    formatShortDay,
-    formatTimes,
-} from '@/lib/format';
+import { formatMinutes, formatShortDay, formatTimes } from '@/lib/format';
 import { index } from '@/routes/attendance';
+import { index as pay } from '@/routes/pay';
 import { create, show as showRecord } from '@/routes/records';
 
 type Label = { value: string; label: string };
@@ -53,13 +50,7 @@ export type AttendanceRow = {
 };
 
 type Props = {
-    period: {
-        type: 'week' | 'month';
-        from: string;
-        to: string;
-        previous: string;
-        next: string;
-    };
+    period: Period;
     filters: { staff: number | null; location: number | null; show: string };
     staff: { id: number; name: string }[];
     locations: { id: number; name: string }[];
@@ -140,33 +131,30 @@ export default function Attendance({
                         title="Attendance"
                         description="Planned times beside what really happened"
                     />
-                    <Button variant="outline" asChild>
-                        <Link href={create()}>Add a missing record</Link>
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                        <Button variant="outline" asChild>
+                            <Link href={create()}>Add a missing record</Link>
+                        </Button>
+                        <Button variant="outline" asChild>
+                            <Link
+                                href={pay({
+                                    query: {
+                                        period: period.type,
+                                        date: period.from,
+                                    },
+                                })}
+                            >
+                                Hours and pay
+                            </Link>
+                        </Button>
+                    </div>
                 </div>
 
                 <div className="mb-4 flex flex-wrap items-center gap-2">
-                    <Button variant="outline" size="icon" asChild>
-                        <Link
-                            href={urlFor({ date: period.previous })}
-                            aria-label={`Previous ${period.type}`}
-                        >
-                            <ChevronLeft />
-                        </Link>
-                    </Button>
-                    <Button variant="outline" size="icon" asChild>
-                        <Link
-                            href={urlFor({ date: period.next })}
-                            aria-label={`Next ${period.type}`}
-                        >
-                            <ChevronRight />
-                        </Link>
-                    </Button>
-                    <p className="px-1 font-medium">
-                        {period.type === 'month'
-                            ? formatMonth(period.from)
-                            : `${formatShortDay(period.from)} – ${formatShortDay(period.to)}`}
-                    </p>
+                    <PeriodNav
+                        period={period}
+                        urlFor={(date) => urlFor({ date })}
+                    />
                     <div className="flex flex-wrap gap-2 lg:ml-auto">
                         <Filter
                             label="Period"

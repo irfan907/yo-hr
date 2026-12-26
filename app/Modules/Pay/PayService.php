@@ -2,11 +2,26 @@
 
 namespace App\Modules\Pay;
 
+use App\Enums\PayKind;
 use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
+use App\Models\ChangeLog;
+use App\Models\OvertimeApproval;
+use App\Models\PartMonthSalary;
+use App\Models\PayRate;
+use App\Models\Staff;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Validation\ValidationException;
 
+/**
+ * Counted hours, weekly overtime and gross pay. Pages never recalculate any of these.
+ */
 class PayService
 {
+    private const RECORD_DETAILS = ['staff.payRates.payType.paidBreakRules', 'shift', 'breaks', 'location'];
+
     /**
      * The minutes that count towards pay, or null while a time is missing.
      * An early start doesn't count until the owner says so.
@@ -38,5 +53,281 @@ class PayService
         $paidBreakMinutes = $record->staff->payRateOn($record->day)?->payType->paidBreakMinutesOn($record->day) ?? 0;
 
         return (int) $start->diffInMinutes($end) - max(0, $breakMinutes - $paidBreakMinutes);
+    }
+
+    /**
+     * One person's overtime for a week, or null if they weren't on salary + overtime.
+     *
+     * @return array{starts_on: string, counted_minutes: int, contracted_minutes: int|null, worked_minutes: int|null, shortfall_minutes: int, max_minutes: int, approved_minutes: int|null, needs_entry: bool, can_approve: bool, rate: PayRate}|null
+     */
+    public function weekOvertime(Staff $staff, CarbonImmutable $monday): ?array
+    {
+        return $this->describeOvertime($staff, $monday, $this->records($monday, $monday->addDays(6), $staff));
+    }
+
+    /**
+     * Approve all, part or none of a week's overtime.
+     */
+    public function approveOvertime(Staff $staff, CarbonImmutable $monday, int $minutes): void
+    {
+        $week = $this->weekOvertime($staff, $monday);
+        $problem = match (true) {
+            $week === null => 'This person has no overtime.',
+            ! $week['can_approve'] => 'Approve every record in the week first.',
+            $minutes > $week['max_minutes'] => 'That is more than the overtime worked.',
+            default => null,
+        };
+
+        if ($problem) {
+            throw ValidationException::withMessages(['minutes' => $problem]);
+        }
+
+        $approval = $this->findOvertimeApproval($staff, $monday) ?? new OvertimeApproval(['staff_id' => $staff->id, 'week_starts_on' => $monday]);
+        $old = $approval->exists ? ['minutes' => $approval->minutes] : null;
+        $approval->fill(['minutes' => $minutes])->save();
+        ChangeLog::record($staff, 'overtime approved', $old, ['minutes' => $minutes, 'week_starts_on' => $monday->toDateString()]);
+    }
+
+    /**
+     * The week's records changed, so the owner has to approve its overtime again.
+     */
+    public function clearOvertimeApproval(AttendanceRecord $record): void
+    {
+        $monday = $record->day->startOfWeek(CarbonImmutable::MONDAY);
+        $approval = $this->findOvertimeApproval($record->staff, $monday);
+
+        if ($approval) {
+            ChangeLog::record($record->staff, 'overtime approval cleared', ['minutes' => $approval->minutes, 'week_starts_on' => $monday->toDateString()], null, 'A record in this week changed');
+            $approval->delete();
+        }
+    }
+
+    public function setPartMonthSalary(Staff $staff, CarbonImmutable $month, int $pence): void
+    {
+        $firstDay = $month->startOfMonth();
+
+        if (! $this->isSalariedIn($staff, $firstDay) || ! $this->isPartMonth($staff, $firstDay)) {
+            throw ValidationException::withMessages(['amount' => 'This person’s full monthly salary is worked out for them.']);
+        }
+
+        $salary = $this->findPartMonthSalary($staff, $firstDay) ?? new PartMonthSalary(['staff_id' => $staff->id, 'month_starts_on' => $firstDay]);
+        $old = $salary->exists ? ['amount_pence' => $salary->amount_pence] : null;
+        $salary->fill(['amount_pence' => $pence])->save();
+        ChangeLog::record($staff, 'part month salary entered', $old, ['amount_pence' => $pence, 'month_starts_on' => $firstDay->toDateString()]);
+    }
+
+    /**
+     * Gross pay from approved records, for a week or a calendar month.
+     *
+     * @return array{
+     *     rows: list<array{staff_id: int, staff: string, pay_type: string, kind: string, counted_minutes: int, overtime_minutes: int, hourly_rate_pence: int|null, yearly_salary_pence: int|null, overtime_rate_pence: int|null, salary_pence: int|null, overtime_pay_pence: int, total_pence: int}>,
+     *     overtime: list<array<string, mixed>>,
+     *     part_months: list<array{staff_id: int, staff: string, amount_pence: int|null, reason: string}>,
+     *     warnings: list<array{staff: string, message: string, record_id: int|null}>,
+     *     total_pence: int
+     * }
+     */
+    public function totals(CarbonImmutable $from, CarbonImmutable $to, bool $isMonth): array
+    {
+        // A month's first Sunday can end a week that started in the month before.
+        $records = $this->records($from->startOfWeek(CarbonImmutable::MONDAY), $to)->groupBy('staff_id');
+        $rows = $overtime = $partMonths = $warnings = [];
+
+        foreach (Staff::query()->with('payRates.payType.paidBreakRules')->orderBy('name')->get() as $staff) {
+            $all = $records->get($staff->id) ?? new Collection;
+            $inPeriod = $all->filter(fn (AttendanceRecord $record) => $record->day->gte($from));
+            $lines = [];
+
+            foreach ($inPeriod as $record) {
+                if ($record->approved_at === null) {
+                    $warnings[] = ['staff' => $staff->name, 'message' => "{$record->day->format('D j M')}: ".($record->clocked_out_at ? 'not approved' : 'no clock-out'), 'record_id' => $record->id];
+
+                    continue;
+                }
+
+                if ($rate = $staff->payRateOn($record->day)) {
+                    $this->line($lines, $rate)['counted_minutes'] += $this->countedMinutes($record) ?? 0;
+                }
+            }
+
+            foreach ($this->mondaysEndingIn($from, $to) as $monday) {
+                $week = $this->describeOvertime($staff, $monday, $all->filter(fn (AttendanceRecord $record) => $record->day->betweenIncluded($monday, $monday->addDays(6))));
+
+                if (! $week || ($week['counted_minutes'] === 0 && ! $this->wasEmployed($staff, $monday, $monday->addDays(6)))) {
+                    continue;
+                }
+
+                $this->line($lines, $week['rate'])['overtime_minutes'] += $week['approved_minutes'] ?? 0;
+                $overtime[] = ['staff_id' => $staff->id, 'staff' => $staff->name, ...array_diff_key($week, ['rate' => true])];
+
+                if ($week['approved_minutes'] === null && ($week['needs_entry'] ? $week['counted_minutes'] > 0 : $week['worked_minutes'] > 0)) {
+                    $warnings[] = ['staff' => $staff->name, 'record_id' => null, 'message' => "Week of {$monday->format('D j M')}: ".($week['needs_entry'] ? 'the pay type changed, so enter any overtime' : 'overtime not approved')];
+                }
+            }
+
+            if ($isMonth && $this->isSalariedIn($staff, $from) && $this->wasEmployed($staff, $from, $to)) {
+                $rate = $staff->payRateOn($to) ?? throw new \LogicException('A salaried person always has a pay rate.');
+                $salary = (int) round((int) $rate->yearly_salary_pence / 12);
+
+                if ($this->isPartMonth($staff, $from)) {
+                    $salary = $this->findPartMonthSalary($staff, $from)?->amount_pence;
+                    $partMonths[] = ['staff_id' => $staff->id, 'staff' => $staff->name, 'amount_pence' => $salary, 'reason' => $staff->start_date->gt($from) ? "Started {$staff->start_date->format('j M')}" : "Left {$staff->left_on?->format('j M')}"];
+                }
+
+                if ($salary === null) {
+                    $warnings[] = ['staff' => $staff->name, 'message' => 'Part month: enter the salary amount', 'record_id' => null];
+                }
+
+                $this->line($lines, $rate)['salary_pence'] = $salary;
+            }
+
+            foreach ($lines as $line) {
+                $rows[] = ['staff_id' => $staff->id, 'staff' => $staff->name, ...$this->payLine($line)];
+            }
+        }
+
+        return [
+            'rows' => $rows,
+            'overtime' => $overtime,
+            'part_months' => $partMonths,
+            'warnings' => $warnings,
+            'total_pence' => array_sum(array_column($rows, 'total_pence')),
+        ];
+    }
+
+    /**
+     * Every record that could count in these days, oldest first.
+     *
+     * @return Collection<int, AttendanceRecord>
+     */
+    public function records(CarbonImmutable $from, CarbonImmutable $to, ?Staff $staff = null): Collection
+    {
+        return AttendanceRecord::query()
+            ->whereDate('day', '>=', $from)
+            ->whereDate('day', '<=', $to)
+            ->when($staff, fn (Builder $query) => $query->where('staff_id', $staff?->id))
+            ->whereNull('rejected_at')
+            ->with(self::RECORD_DETAILS)
+            ->orderBy('clocked_in_at')
+            ->get();
+    }
+
+    /**
+     * @param  Collection<int, AttendanceRecord>  $records  that week's records
+     * @return array{starts_on: string, counted_minutes: int, contracted_minutes: int|null, worked_minutes: int|null, shortfall_minutes: int, max_minutes: int, approved_minutes: int|null, needs_entry: bool, can_approve: bool, rate: PayRate}|null
+     */
+    private function describeOvertime(Staff $staff, CarbonImmutable $monday, Collection $records): ?array
+    {
+        $sunday = $monday->addDays(6);
+        $startRate = $staff->payRateOn($monday);
+        $endRate = $staff->payRateOn($sunday);
+        $rate = collect([$endRate, $startRate])->first(fn (?PayRate $rate) => $rate?->payType->kind === PayKind::SalaryOvertime);
+
+        if (! $rate) {
+            return null;
+        }
+
+        $countedMinutes = (int) $records->sum(fn (AttendanceRecord $record) => $this->countedMinutes($record));
+        // Contracted hours can't be split between two pay types, so the owner decides.
+        $needsEntry = $startRate?->pay_type_id !== $endRate?->pay_type_id;
+        $contracted = $needsEntry ? null : (int) $rate->contracted_weekly_minutes;
+        $worked = $contracted === null ? null : max(0, $countedMinutes - $contracted);
+        $approved = $this->findOvertimeApproval($staff, $monday)?->minutes;
+
+        return [
+            'starts_on' => $monday->toDateString(),
+            'counted_minutes' => $countedMinutes,
+            'contracted_minutes' => $contracted,
+            'worked_minutes' => $worked,
+            'shortfall_minutes' => $contracted === null ? 0 : max(0, $contracted - $countedMinutes),
+            'max_minutes' => $worked ?? $countedMinutes,
+            // If a later pay or break change reduced the overtime, never pay more than was worked.
+            'approved_minutes' => $approved === null ? null : min($approved, $worked ?? $countedMinutes),
+            'needs_entry' => $needsEntry,
+            'can_approve' => $sunday->isPast() && ! $sunday->isToday() && $records->isNotEmpty() && $records->every(fn (AttendanceRecord $record) => $record->approved_at !== null),
+            'rate' => $rate,
+        ];
+    }
+
+    /**
+     * One line of pay for each rate, so a change during the period shows separately.
+     *
+     * @param  array<string, array{rate: PayRate, counted_minutes: int, overtime_minutes: int, salary_pence: int|null}>  $lines
+     * @return array{rate: PayRate, counted_minutes: int, overtime_minutes: int, salary_pence: int|null}
+     */
+    private function &line(array &$lines, PayRate $rate): array
+    {
+        $key = "{$rate->pay_type_id}-{$rate->hourly_rate_pence}-{$rate->overtime_rate_pence}";
+        $lines[$key] ??= ['rate' => $rate, 'counted_minutes' => 0, 'overtime_minutes' => 0, 'salary_pence' => null];
+        // The latest salary is the one to show.
+        $lines[$key]['rate'] = $rate->starts_on->gt($lines[$key]['rate']->starts_on) ? $rate : $lines[$key]['rate'];
+
+        return $lines[$key];
+    }
+
+    /**
+     * Rounds to the penny once for each amount.
+     *
+     * @param  array{rate: PayRate, counted_minutes: int, overtime_minutes: int, salary_pence: int|null}  $line
+     * @return array{pay_type: string, kind: string, counted_minutes: int, overtime_minutes: int, hourly_rate_pence: int|null, yearly_salary_pence: int|null, overtime_rate_pence: int|null, salary_pence: int|null, overtime_pay_pence: int, total_pence: int}
+     */
+    private function payLine(array $line): array
+    {
+        $rate = $line['rate'];
+        $hourlyPay = (int) round($line['counted_minutes'] * ($rate->hourly_rate_pence ?? 0) / 60);
+        $overtimePay = (int) round($line['overtime_minutes'] * ($rate->overtime_rate_pence ?? 0) / 60);
+
+        return [
+            'pay_type' => $rate->payType->name,
+            'kind' => $rate->payType->kind->value,
+            'counted_minutes' => $line['counted_minutes'],
+            'overtime_minutes' => $line['overtime_minutes'],
+            'hourly_rate_pence' => $rate->hourly_rate_pence,
+            'yearly_salary_pence' => $rate->yearly_salary_pence,
+            'overtime_rate_pence' => $rate->overtime_rate_pence,
+            'salary_pence' => $line['salary_pence'],
+            'overtime_pay_pence' => $overtimePay,
+            'total_pence' => $hourlyPay + $overtimePay + ($line['salary_pence'] ?? 0),
+        ];
+    }
+
+    /**
+     * @return list<CarbonImmutable> the Mondays of weeks whose Sunday is in these days
+     */
+    private function mondaysEndingIn(CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        $mondays = [];
+
+        for ($monday = $from->startOfWeek(CarbonImmutable::MONDAY); $monday->addDays(6)->startOfDay()->lte($to); $monday = $monday->addWeek()) {
+            $mondays[] = $monday;
+        }
+
+        return $mondays;
+    }
+
+    private function wasEmployed(Staff $staff, CarbonImmutable $from, CarbonImmutable $to): bool
+    {
+        return $staff->start_date->lte($to) && ($staff->left_on === null || $staff->left_on->gte($from->startOfDay()));
+    }
+
+    private function isSalariedIn(Staff $staff, CarbonImmutable $month): bool
+    {
+        return $staff->payRateOn($month->endOfMonth())?->yearly_salary_pence !== null;
+    }
+
+    private function isPartMonth(Staff $staff, CarbonImmutable $month): bool
+    {
+        return $staff->start_date->gt($month->startOfMonth())
+            || ($staff->left_on !== null && $staff->left_on->lt($month->endOfMonth()->startOfDay()));
+    }
+
+    private function findOvertimeApproval(Staff $staff, CarbonImmutable $monday): ?OvertimeApproval
+    {
+        return OvertimeApproval::query()->where('staff_id', $staff->id)->whereDate('week_starts_on', $monday)->first();
+    }
+
+    private function findPartMonthSalary(Staff $staff, CarbonImmutable $month): ?PartMonthSalary
+    {
+        return PartMonthSalary::query()->where('staff_id', $staff->id)->whereDate('month_starts_on', $month->startOfMonth())->first();
     }
 }
