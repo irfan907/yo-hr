@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { Settings } from 'lucide-react';
+import { MapPin, Settings } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
@@ -13,9 +13,15 @@ import {
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { edit } from '@/routes/business-settings';
+import { index as locations } from '@/routes/locations';
 import type { NavItem } from '@/types';
 
 const mainNavItems: NavItem[] = [
+    {
+        title: 'Locations',
+        href: locations(),
+        icon: MapPin,
+    },
     {
         title: 'Settings',
         href: edit(),

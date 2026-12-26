@@ -23,3 +23,4 @@ Before finishing
 Owner decisions that replace the docs
 - Currency: starts as pounds but is a setting. Use BusinessSetting::current()->currency, never a fixed "£".
 - Timezone: show times in config('app.timezone'), never a fixed "UK time".
+- Saving times: config('app.timezone') is Europe/London, and Eloquent saves in that timezone by default. Rota and attendance times must be converted and saved in UTC, or the repeated hour in autumn is ambiguous.
