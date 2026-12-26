@@ -15,7 +15,7 @@ import type { AttendanceRow } from '@/pages/attendance/index';
 import RequestDialog from '@/pages/attendance/request-dialog';
 import type { OpenRequest } from '@/pages/attendance/request-dialog';
 import { home } from '@/routes';
-import { index as attendance } from '@/routes/attendance';
+import { show as showRecord } from '@/routes/records';
 import { index as rota } from '@/routes/rota';
 
 const groupTitles = {
@@ -206,12 +206,7 @@ export default function Today({
                                     className="border-b last:border-b-0"
                                 >
                                     <Link
-                                        href={attendance({
-                                            query: {
-                                                date: row.day,
-                                                show: 'flagged',
-                                            },
-                                        })}
+                                        href={showRecord(row.id ?? 0)}
                                         className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 hover:bg-muted"
                                     >
                                         <span className="w-24 text-muted-foreground">

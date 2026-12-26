@@ -1,0 +1,24 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::table('attendance_records', function (Blueprint $table) {
+            $table->timestamp('approved_at')->nullable();
+            // The owner's answer to an early start. Empty until answered.
+            $table->boolean('counts_early_start')->nullable();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('attendance_records', function (Blueprint $table) {
+            $table->dropColumn(['approved_at', 'counts_early_start']);
+        });
+    }
+};

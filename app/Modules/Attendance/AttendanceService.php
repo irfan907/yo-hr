@@ -10,20 +10,27 @@ use App\Models\AttendanceRecord;
 use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
 use App\Models\Shift;
+use App\Models\Staff;
 use App\Models\StaffRequest;
+use App\Modules\Pay\PayService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Validation\ValidationException;
 
 /**
- * What the owner sees: flags, statuses and the attendance list.
+ * What people see: flags, statuses, Today, the attendance list, one record's page and My hours.
+ * Changing a record is in RecordService.
  */
 class AttendanceService
 {
     private const FINISHED_LATE_AFTER_MINUTES = 15;
 
     private const UNSCHEDULED_LIMIT_HOURS = 12;
+
+    /** Everything needed to describe a record and count its hours. */
+    private const RECORD_DETAILS = ['staff.payRates.payType.paidBreakRules', 'location', 'shift', 'breaks'];
+
+    public function __construct(private PayService $payService) {}
 
     /**
      * Every record in these days, plus shifts nobody turned up for.
@@ -37,11 +44,10 @@ class AttendanceService
             ->whereDate('day', '>=', $from)
             ->whereDate('day', '<=', $to)
             ->when($filters['staff'] ?? null, fn (Builder $query, int $id) => $query->where('staff_id', $id))
-            ->when($filters['location'] ?? null, fn (Builder $query, int $id) => $query->where('location_id', $id))
-            ->with(['staff', 'location']);
+            ->when($filters['location'] ?? null, fn (Builder $query, int $id) => $query->where('location_id', $id));
 
-        $records = AttendanceRecord::query()->tap($matching)->with(['shift', 'breaks'])->get();
-        $absences = $this->absences()->tap($matching)->get();
+        $records = AttendanceRecord::query()->tap($matching)->with(self::RECORD_DETAILS)->get();
+        $absences = $this->absences()->tap($matching)->with(['staff', 'location'])->get();
 
         return $records->toBase()->map($this->describe(...))
             ->concat($absences->map($this->describeAbsence(...)))
@@ -57,14 +63,13 @@ class AttendanceService
     public function today(?int $locationId): array
     {
         $atLocation = fn (Builder $query) => $query
-            ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId))
-            ->with(['staff', 'location']);
+            ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId));
 
         // Night shifts from yesterday are here because they are still open.
         [$onBreak, $working] = AttendanceRecord::query()
             ->tap($atLocation)
             ->where('is_open', true)
-            ->with(['shift', 'breaks'])
+            ->with(self::RECORD_DETAILS)
             ->orderBy('clocked_in_at')
             ->get()
             ->filter(fn (AttendanceRecord $record) => $this->status($record) === RecordStatus::Open)
@@ -78,6 +83,7 @@ class AttendanceService
             ->where('starts_at', '<', today()->addDay()->utc())
             ->where('ends_at', '>=', today()->utc())
             ->whereDoesntHave('attendanceRecord')
+            ->with(['staff', 'location'])
             ->orderBy('starts_at')
             ->get()
             ->toBase();
@@ -109,7 +115,7 @@ class AttendanceService
                 ->orWhere(fn (Builder $query) => $query
                     ->whereNull('attendance_record_id')
                     ->whereRelation('staff.locations', 'locations.id', $locationId))))
-            ->with(['staff', 'attendanceRecord' => ['staff', 'location', 'shift', 'breaks']])
+            ->with(['staff', 'attendanceRecord' => self::RECORD_DETAILS])
             ->oldest('id')
             ->get()
             ->toBase()
@@ -132,10 +138,11 @@ class AttendanceService
     {
         return AttendanceRecord::query()
             ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId))
-            ->with(['staff', 'location', 'shift', 'breaks'])
+            ->whereNull('approved_at')
+            ->with(self::RECORD_DETAILS)
             ->orderBy('clocked_in_at')
             ->get()
-            ->filter(fn (AttendanceRecord $record) => $this->status($record) !== RecordStatus::Open && $this->flags($record) !== [])
+            ->filter(fn (AttendanceRecord $record) => $this->status($record) !== RecordStatus::Open && $this->openFlags($record) !== [])
             ->toBase()
             ->map($this->describe(...))
             ->values();
@@ -170,10 +177,50 @@ class AttendanceService
         return array_map(AttendanceFlag::from(...), $values);
     }
 
+    /**
+     * Flags the owner still has to look at. An answered early start is settled.
+     *
+     * @return list<AttendanceFlag>
+     */
+    public function openFlags(AttendanceRecord $record): array
+    {
+        if ($record->approved_at) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            $this->flags($record),
+            fn (AttendanceFlag $flag) => $flag !== AttendanceFlag::EarlyStart || $record->counts_early_start === null,
+        ));
+    }
+
+    /**
+     * Records with something to look at must be opened first.
+     */
+    public function canApproveFromList(AttendanceRecord $record): bool
+    {
+        return $this->approvalProblem($record) === null && $this->openFlags($record) === [];
+    }
+
+    /**
+     * Why this record can't be approved yet, if it can't.
+     */
+    public function approvalProblem(AttendanceRecord $record): ?string
+    {
+        return match (true) {
+            $this->status($record) !== RecordStatus::Ready => 'Only a finished record can be approved.',
+            $record->breaks->contains('ended_at', null) => 'Add the end of the break first.',
+            $record->is_clock_in_provisional || $record->is_clock_out_provisional => 'Answer the location request first.',
+            $record->earlyMinutes() > 0 && $record->counts_early_start === null => 'Say whether the early start counts first.',
+            default => null,
+        };
+    }
+
     public function status(AttendanceRecord $record): RecordStatus
     {
         return match (true) {
             $record->rejected_at !== null => RecordStatus::Rejected,
+            $record->approved_at !== null => RecordStatus::Approved,
             $record->clocked_out_at !== null => RecordStatus::Ready,
             $record->is_open && now()->lt($this->clockOutLimit($record)) => RecordStatus::Open,
             default => RecordStatus::Incomplete,
@@ -181,69 +228,118 @@ class AttendanceService
     }
 
     /**
-     * Change a clock-in or clock-out. The old times stay in the change log.
+     * Everything on the record's own page.
+     *
+     * @return array<string, mixed>
      */
-    public function correctTimes(AttendanceRecord $record, CarbonImmutable $clockedIn, ?CarbonImmutable $clockedOut, string $reason): void
+    public function details(AttendanceRecord $record): array
     {
-        if ($clockedIn->isFuture() || $clockedOut?->isFuture()) {
-            throw ValidationException::withMessages(['time' => 'The time can’t be in the future.']);
-        }
+        $record->load(self::RECORD_DETAILS);
 
-        if ($clockedOut?->lte($clockedIn)) {
-            throw ValidationException::withMessages(['time' => 'The clock-out must be after the clock-in.']);
-        }
-
-        $record->fill(['clocked_in_at' => $clockedIn, 'clocked_out_at' => $clockedOut]);
-
-        // The owner has now set these times, so nothing is waiting any more.
-        if ($record->isDirty('clocked_in_at')) {
-            $record->is_clock_in_provisional = false;
-        }
-
-        if ($record->isDirty('clocked_out_at')) {
-            $record->is_clock_out_provisional = false;
-            $record->is_open = null;
-        }
-
-        $this->saveWithLog($record, 'attendance.corrected', $reason);
+        return [
+            'record' => [
+                ...$this->describe($record),
+                'clocked_in_input' => $record->clocked_in_at->format('Y-m-d\TH:i'),
+                'clocked_out_input' => $record->clocked_out_at?->format('Y-m-d\TH:i'),
+                'break_inputs' => $record->breaks->map(fn (AttendanceBreak $break) => [
+                    'start' => $break->started_at->format('Y-m-d\TH:i'),
+                    'end' => $break->ended_at?->format('Y-m-d\TH:i') ?? '',
+                ]),
+            ],
+            'requests' => $this->openRequests(null)->where('record.id', $record->id)->values(),
+            'history' => $this->history($record),
+            'approvalProblem' => $this->approvalProblem($record),
+        ];
     }
 
     /**
-     * Accept a time sent after a failed location check, exactly as it was recorded.
+     * Who changed what, newest first.
+     *
+     * @return list<array{action: string, by: string|null, at: string, reason: string|null, changes: list<array{label: string, old: string|null, new: string|null}>}>
      */
-    public function confirmTime(AttendanceRecord $record, bool $isClockIn): void
+    public function history(AttendanceRecord $record): array
     {
-        $record->fill([$isClockIn ? 'is_clock_in_provisional' : 'is_clock_out_provisional' => false]);
-        $this->saveWithLog($record, 'attendance.time_accepted', null);
+        $logs = ChangeLog::query()->whereMorphedTo('subject', $record)->with('user')->latest('id')->get();
+
+        return array_values($logs->map(fn (ChangeLog $log) => [
+            'action' => match ($log->action) {
+                'record added' => 'Added',
+                'record corrected' => 'Corrected',
+                'time accepted' => 'Time accepted',
+                'clock-out rejected' => 'Clock-out rejected',
+                'record rejected' => 'Rejected',
+                'early start answered' => ($log->new_values['counts_early_start'] ?? false) ? 'Early start counted' : 'Early start not counted',
+                'record approved' => 'Approved',
+                'record reopened' => 'Reopened',
+                default => $log->action,
+            },
+            'by' => $log->user?->name,
+            'at' => $log->created_at->format('D j M, g:ia'),
+            'reason' => $log->reason,
+            'changes' => $this->describeChanges($log),
+        ])->all());
     }
 
     /**
-     * The clock-out didn't happen as sent, so the owner has to add the real one.
+     * One person's week for the staff app.
+     *
+     * @return array<string, mixed>
      */
-    public function rejectClockOut(AttendanceRecord $record, ?string $reason): void
+    public function hours(Staff $staff, CarbonImmutable $monday): array
     {
-        $record->fill(['clocked_out_at' => null, 'is_clock_out_provisional' => false]);
-        $this->saveWithLog($record, 'attendance.time_rejected', $reason);
+        $records = AttendanceRecord::query()
+            ->where('staff_id', $staff->id)
+            ->whereDate('day', '>=', $monday)
+            ->whereDate('day', '<=', $monday->addDays(6))
+            ->with(self::RECORD_DETAILS)
+            ->orderBy('clocked_in_at')
+            ->get();
+
+        return [
+            'counted_minutes' => (int) $records->sum(fn (AttendanceRecord $record) => $this->payService->countedMinutes($record)),
+            'records' => $records->map(fn (AttendanceRecord $record) => [
+                ...array_intersect_key($this->describe($record), array_flip([
+                    'id', 'day', 'location', 'planned', 'clocked_in', 'clocked_out', 'ends_next_day', 'break_minutes', 'breaks', 'counted_minutes', 'early_minutes', 'status',
+                ])),
+                'early_start' => match (true) {
+                    $record->earlyMinutes() === 0 => null,
+                    $record->counts_early_start === null => 'Waiting',
+                    default => $record->counts_early_start ? 'Approved' : 'Not approved',
+                },
+                'corrections' => array_values(array_filter($this->history($record), fn (array $entry) => $entry['changes'] !== [])),
+            ]),
+        ];
     }
 
     /**
-     * The person wasn't at work. The record is kept but never counts, and the shift is free again.
+     * Only the changes a person can read: times and breaks.
+     *
+     * @return list<array{label: string, old: string|null, new: string|null}>
      */
-    public function rejectRecord(AttendanceRecord $record, ?string $reason): void
+    private function describeChanges(ChangeLog $log): array
     {
-        $record->breaks()->update(['is_open' => null]);
-        $record->fill(['rejected_at' => now(), 'is_open' => null, 'shift_id' => null]);
-        $this->saveWithLog($record, 'attendance.rejected', $reason);
-    }
+        $time = fn (?string $utc) => $utc ? CarbonImmutable::parse($utc, 'UTC')->setTimezone(config('app.timezone')) : null;
+        $changes = [];
 
-    private function saveWithLog(AttendanceRecord $record, string $action, ?string $reason): void
-    {
-        $changed = array_keys($record->getDirty());
-        $old = array_intersect_key($record->getRawOriginal(), array_flip($changed));
-        $record->save();
+        foreach (['clocked_in_at' => 'Clock-in', 'clocked_out_at' => 'Clock-out'] as $field => $label) {
+            if (array_key_exists($field, $log->new_values ?? [])) {
+                $changes[] = [
+                    'label' => $label,
+                    'old' => $time($log->old_values[$field] ?? null)?->format('D j M, g:ia'),
+                    'new' => $time($log->new_values[$field])?->format('D j M, g:ia'),
+                ];
+            }
+        }
 
-        // Times in the log are in UTC, as in the database.
-        ChangeLog::record($record, $action, $old, array_intersect_key($record->getAttributes(), array_flip($changed)), $reason);
+        if (isset($log->new_values['breaks'])) {
+            $describe = fn (array $breaks) => implode(', ', array_map(
+                fn (array $break) => "{$time($break[0])?->format('g:ia')} to ".($time($break[1])?->format('g:ia') ?? '?'),
+                $breaks,
+            )) ?: null;
+            $changes[] = ['label' => 'Breaks', 'old' => $describe($log->old_values['breaks'] ?? []), 'new' => $describe($log->new_values['breaks'])];
+        }
+
+        return $changes;
     }
 
     /**
@@ -291,6 +387,10 @@ class AttendanceService
                 'start' => $break->started_at->format('H:i'),
                 'end' => $break->ended_at?->format('H:i'),
             ]),
+            'counted_minutes' => $this->payService->countedMinutes($record),
+            'early_minutes' => $record->earlyMinutes(),
+            'counts_early_start' => $record->counts_early_start,
+            'can_approve' => $this->canApproveFromList($record),
             'flags' => $this->describeFlags($this->flags($record)),
             'status' => ['value' => $this->status($record)->value, 'label' => $this->status($record)->label()],
         ];
@@ -315,6 +415,10 @@ class AttendanceService
             'is_on_break' => false,
             'break_minutes' => 0,
             'breaks' => [],
+            'counted_minutes' => null,
+            'early_minutes' => 0,
+            'counts_early_start' => null,
+            'can_approve' => false,
             'flags' => $this->describeFlags([AttendanceFlag::Absent]),
             'status' => null,
         ];

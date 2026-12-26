@@ -7,6 +7,7 @@ enum RecordStatus: string
     case Open = 'open';
     case Incomplete = 'incomplete';
     case Ready = 'ready';
+    case Approved = 'approved';
     case Rejected = 'rejected';
 
     public function label(): string
@@ -15,6 +16,7 @@ enum RecordStatus: string
             self::Open => 'Open',
             self::Incomplete => 'Incomplete',
             self::Ready => 'Ready to approve',
+            self::Approved => 'Approved',
             self::Rejected => 'Rejected',
         };
     }
