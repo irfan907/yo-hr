@@ -29,9 +29,18 @@ Works out counted hours, weekly overtime and gross pay. The owner sees them unde
 - It belongs to the month containing that week's Sunday, at the overtime rate in force that week.
 - If the pay type changed partway through the week, the owner enters the overtime.
 
+## Export
+
+- An Excel file for the week or month on screen, using the same totals.
+- Totals sheet: one row per person and rate. Hours are decimals, so 7h 36m is 7.6.
+- Records sheet: every record in the period, approved or not, with its status and corrections.
+- Left out sheet: only when something is missing from the totals. The page warns before exporting.
+- A weekly export has no monthly salary.
+
 ## Files
 
-- PayController.php: the Hours and pay page
+- PayController.php: the Hours and pay page and its export
+- Spreadsheet.php: writes the Excel file
 - PayService.php: every calculation above
 - Models: OvertimeApproval, PartMonthSalary
 - Page: resources/js/pages/pay/index.tsx
@@ -44,5 +53,6 @@ Works out counted hours, weekly overtime and gross pay. The owner sees them unde
 
 ## Decisions
 
+- The Excel file is written by hand because it needs only text, numbers and bold headings. It uses PHP's zip extension.
 - An approval of 0 minutes means the owner decided none of it counts. No approval means it is still waiting.
 - If a later change leaves less overtime than was approved, only the lower amount is paid.

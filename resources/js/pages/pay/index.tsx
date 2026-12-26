@@ -6,6 +6,14 @@ import InputError from '@/components/input-error';
 import PeriodNav from '@/components/period-nav';
 import type { Period } from '@/components/period-nav';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
     Select,
@@ -16,7 +24,7 @@ import {
 } from '@/components/ui/select';
 import { formatMinutes, formatMoney, formatShortDay } from '@/lib/format';
 import { index as attendance } from '@/routes/attendance';
-import { index } from '@/routes/pay';
+import { exportMethod as exportPay, index } from '@/routes/pay';
 import { show as showRecord } from '@/routes/records';
 
 type Row = {
@@ -232,6 +240,10 @@ export default function Pay({
     const { currency } = usePage().props;
     const money = (pence: number) => formatMoney(pence, currency);
     const isMonth = period.type === 'month';
+    const [isExporting, setIsExporting] = useState(false);
+    const exportUrl = exportPay({
+        query: { period: period.type, date: period.from },
+    }).url;
     const urlFor = (type: string, date: string) =>
         index({ query: { period: type, date } }).url;
 
@@ -248,10 +260,21 @@ export default function Pay({
             <Head title="Hours and pay" />
 
             <div className="px-4 py-6">
-                <Heading
-                    title="Hours and pay"
-                    description="Gross pay before tax, from approved records only"
-                />
+                <div className="flex flex-wrap items-start justify-between gap-x-4">
+                    <Heading
+                        title="Hours and pay"
+                        description="Gross pay before tax, from approved records only"
+                    />
+                    {warnings.length > 0 ? (
+                        <Button onClick={() => setIsExporting(true)}>
+                            Export
+                        </Button>
+                    ) : (
+                        <Button asChild>
+                            <a href={exportUrl}>Export</a>
+                        </Button>
+                    )}
+                </div>
 
                 <div className="mb-6 flex flex-wrap items-center gap-2">
                     <PeriodNav
@@ -461,6 +484,40 @@ export default function Pay({
                     </section>
                 </div>
             </div>
+
+            <Dialog open={isExporting} onOpenChange={setIsExporting}>
+                <DialogContent className="max-h-[90svh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {warnings.length === 1
+                                ? '1 thing is left out'
+                                : `${warnings.length} things are left out`}
+                        </DialogTitle>
+                        <DialogDescription>
+                            The totals don’t include these. The spreadsheet
+                            lists them on their own sheet.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <ul className="list-disc space-y-1 pl-5 text-sm">
+                        {warnings.map((warning, position) => (
+                            <li key={position}>
+                                {warning.staff}, {warning.message}
+                            </li>
+                        ))}
+                    </ul>
+                    <DialogFooter>
+                        <Button
+                            variant="outline"
+                            onClick={() => setIsExporting(false)}
+                        >
+                            Go back
+                        </Button>
+                        <Button asChild onClick={() => setIsExporting(false)}>
+                            <a href={exportUrl}>Export anyway</a>
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </>
     );
 }

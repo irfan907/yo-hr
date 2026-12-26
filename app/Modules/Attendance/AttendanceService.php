@@ -281,6 +281,22 @@ class AttendanceService
     }
 
     /**
+     * Every changed time in one line, for the export.
+     */
+    public function describeCorrections(AttendanceRecord $record): string
+    {
+        $lines = [];
+
+        foreach (array_reverse($this->history($record)) as $entry) {
+            foreach ($entry['changes'] as $change) {
+                $lines[] = "{$change['label']}: ".($change['old'] ?? 'none').' → '.($change['new'] ?? 'none').($entry['reason'] ? " ({$entry['reason']})" : '');
+            }
+        }
+
+        return implode('; ', $lines);
+    }
+
+    /**
      * One person's week for the staff app.
      *
      * @return array<string, mixed>

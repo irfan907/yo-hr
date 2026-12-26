@@ -60,6 +60,7 @@ Route::middleware('auth')->group(function () {
 // Pay
 Route::middleware('auth')->group(function () {
     Route::get('attendance/pay', [PayController::class, 'index'])->name('pay.index');
+    Route::get('attendance/pay/export', [PayController::class, 'export'])->name('pay.export');
     Route::put('attendance/pay/{staff}/overtime', [PayController::class, 'approveOvertime'])->name('pay.overtime');
     Route::put('attendance/pay/{staff}/part-month', [PayController::class, 'updatePartMonth'])->name('pay.part-month');
 });
