@@ -6,6 +6,7 @@ import {
     FlaskConical,
     MapPin,
     Settings,
+    Sun,
     Users,
 } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
@@ -21,6 +22,7 @@ import {
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { index as attendance } from '@/routes/attendance';
+import { home } from '@/routes';
 import { edit } from '@/routes/business-settings';
 import { index as locations } from '@/routes/locations';
 import { index as payTypes } from '@/routes/pay-types';
@@ -30,6 +32,11 @@ import { edit as testTools } from '@/routes/test-tools';
 import type { NavItem } from '@/types';
 
 const mainNavItems: NavItem[] = [
+    {
+        title: 'Today',
+        href: home(),
+        icon: Sun,
+    },
     {
         title: 'Rota',
         href: rota(),
@@ -77,7 +84,7 @@ export function AppSidebar() {
                 <SidebarMenu>
                     <SidebarMenuItem>
                         <SidebarMenuButton size="lg" asChild>
-                            <Link href={edit()} prefetch>
+                            <Link href={home()} prefetch>
                                 <AppLogo />
                             </Link>
                         </SidebarMenuButton>

@@ -36,6 +36,7 @@ export type AttendanceRow = {
     clocked_in: string | null;
     clocked_out: string | null;
     ends_next_day: boolean;
+    is_on_break: boolean;
     break_minutes: number;
     breaks: { start: string; end: string | null }[];
     flags: Label[];

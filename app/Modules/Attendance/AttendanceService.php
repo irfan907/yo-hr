@@ -46,6 +46,69 @@ class AttendanceService
     }
 
     /**
+     * Who is here, who should be, and who is still to come.
+     *
+     * @return array<string, Collection<int, array<string, mixed>>>
+     */
+    public function today(?int $locationId): array
+    {
+        $atLocation = fn (Builder $query) => $query
+            ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId))
+            ->with(['staff', 'location']);
+
+        // Night shifts from yesterday are here because they are still open.
+        [$onBreak, $working] = AttendanceRecord::query()
+            ->tap($atLocation)
+            ->where('is_open', true)
+            ->with(['shift', 'breaks'])
+            ->orderBy('clocked_in_at')
+            ->get()
+            ->filter(fn (AttendanceRecord $record) => $this->status($record) === RecordStatus::Open)
+            ->map($this->describe(...))
+            ->toBase()
+            ->partition(fn (array $record) => $record['is_on_break']);
+
+        $notClockedIn = Shift::query()
+            ->tap($atLocation)
+            ->whereNotNull('published_at')
+            ->where('starts_at', '<', today()->addDay()->utc())
+            ->where('ends_at', '>=', today()->utc())
+            ->whereDoesntHave('attendanceRecord')
+            ->orderBy('starts_at')
+            ->get()
+            ->toBase();
+        $lateFrom = now()->startOfMinute()->subMinutes(BusinessSetting::current()->late_after_minutes);
+        [$finished, $current] = $notClockedIn->partition(fn (Shift $shift) => $shift->ends_at->lte(now()));
+        [$late, $due] = $current->partition(fn (Shift $shift) => $shift->starts_at->lt($lateFrom));
+
+        return [
+            'working' => $working->values(),
+            'on_break' => $onBreak->values(),
+            'late' => $late->values()->map($this->describeAbsence(...)),
+            'not_arrived' => $finished->values()->map($this->describeAbsence(...)),
+            'due_later' => $due->values()->map($this->describeAbsence(...)),
+        ];
+    }
+
+    /**
+     * Finished or incomplete records the owner should look at, oldest first.
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function toCheck(?int $locationId): Collection
+    {
+        return AttendanceRecord::query()
+            ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId))
+            ->with(['staff', 'location', 'shift', 'breaks'])
+            ->orderBy('clocked_in_at')
+            ->get()
+            ->filter(fn (AttendanceRecord $record) => $this->status($record) !== RecordStatus::Open && $this->flags($record) !== [])
+            ->toBase()
+            ->map($this->describe(...))
+            ->values();
+    }
+
+    /**
      * Flags are worked out each time, so correcting a time also clears its flag.
      *
      * @return list<AttendanceFlag>
@@ -117,6 +180,7 @@ class AttendanceService
             'clocked_in' => $record->clocked_in_at->format('H:i'),
             'clocked_out' => $record->clocked_out_at?->format('H:i'),
             'ends_next_day' => $record->clocked_out_at !== null && ! $record->clocked_out_at->isSameDay($record->clocked_in_at),
+            'is_on_break' => $record->breaks->contains('is_open', true),
             'break_minutes' => $record->breakMinutes(),
             'breaks' => $record->breaks->map(fn (AttendanceBreak $break) => [
                 'start' => $break->started_at->format('H:i'),
@@ -143,6 +207,7 @@ class AttendanceService
             'clocked_in' => null,
             'clocked_out' => null,
             'ends_next_day' => false,
+            'is_on_break' => false,
             'break_minutes' => 0,
             'breaks' => [],
             'flags' => $this->describeFlags([AttendanceFlag::Absent]),

@@ -22,7 +22,7 @@ function validBusinessSettings(array $changes = []): array
 }
 
 test('guests cannot see or change the settings', function () {
-    $this->get(route('home'))->assertRedirect('/settings/business');
+    $this->get(route('home'))->assertRedirect(route('login'));
     $this->get(route('business-settings.edit'))->assertRedirect(route('login'));
     $this->put(route('business-settings.update'), validBusinessSettings())->assertRedirect(route('login'));
 

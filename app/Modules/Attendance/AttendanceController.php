@@ -15,6 +15,21 @@ class AttendanceController extends Controller
 {
     public function __construct(private AttendanceService $attendanceService) {}
 
+    public function today(Request $request): Response
+    {
+        $locationId = $request->validate(['location' => ['nullable', 'integer']])['location'] ?? null;
+        $locationId = $locationId === null ? null : (int) $locationId;
+
+        return Inertia::render('attendance/today', [
+            'now' => now()->format('H:i'),
+            'day' => today()->toDateString(),
+            'locationId' => $locationId,
+            'locations' => Location::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
+            'groups' => $this->attendanceService->today($locationId),
+            'toCheck' => $this->attendanceService->toCheck($locationId),
+        ]);
+    }
+
     public function index(Request $request): Response
     {
         $filters = $request->validate([
