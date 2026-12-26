@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Attendance\AttendanceController;
 use App\Modules\Business\BusinessSettingsController;
 use App\Modules\Business\LocationsController;
 use App\Modules\Business\TestToolsController;
@@ -54,6 +55,11 @@ Route::middleware('auth')->group(function () {
     Route::post('shifts', [RotaController::class, 'store'])->name('shifts.store');
     Route::put('shifts/{shift}', [RotaController::class, 'update'])->name('shifts.update');
     Route::delete('shifts/{shift}', [RotaController::class, 'destroy'])->name('shifts.destroy');
+});
+
+// Attendance
+Route::middleware('auth')->group(function () {
+    Route::get('attendance', [AttendanceController::class, 'index'])->name('attendance.index');
 });
 
 // Public pages that staff open from an email

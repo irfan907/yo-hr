@@ -2,6 +2,7 @@ import { Link, usePage } from '@inertiajs/react';
 import {
     Banknote,
     CalendarDays,
+    ClipboardCheck,
     FlaskConical,
     MapPin,
     Settings,
@@ -19,6 +20,7 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
+import { index as attendance } from '@/routes/attendance';
 import { edit } from '@/routes/business-settings';
 import { index as locations } from '@/routes/locations';
 import { index as payTypes } from '@/routes/pay-types';
@@ -32,6 +34,11 @@ const mainNavItems: NavItem[] = [
         title: 'Rota',
         href: rota(),
         icon: CalendarDays,
+    },
+    {
+        title: 'Attendance',
+        href: attendance(),
+        icon: ClipboardCheck,
     },
     {
         title: 'Locations',

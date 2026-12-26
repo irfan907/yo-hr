@@ -36,6 +36,20 @@ class ClockAppController extends Controller
         return $this->show($staff);
     }
 
+    public function startBreak(#[CurrentUser('staff')] Staff $staff): JsonResponse
+    {
+        $this->clockService->startBreak($staff);
+
+        return $this->show($staff);
+    }
+
+    public function endBreak(#[CurrentUser('staff')] Staff $staff): JsonResponse
+    {
+        $this->clockService->endBreak($staff);
+
+        return $this->show($staff);
+    }
+
     /**
      * @return array{latitude: float, longitude: float, accuracy: float}
      */

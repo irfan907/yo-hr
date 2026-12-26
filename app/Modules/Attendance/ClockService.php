@@ -2,6 +2,7 @@
 
 namespace App\Modules\Attendance;
 
+use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
 use App\Models\BusinessSetting;
 use App\Models\Location;
@@ -11,6 +12,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -26,16 +28,23 @@ class ClockService
 
     /**
      * Does nothing if the person is already clocked in, so a double tap makes one record.
+     * A record left open after its planned finish doesn't stop the next shift.
      *
      * @param  array{latitude: float, longitude: float, accuracy: float}  $position
      */
     public function clockIn(Staff $staff, array $position, bool $withoutShift): void
     {
-        if ($this->openRecord($staff)) {
+        $forgotten = $this->openRecord($staff);
+
+        if ($forgotten && ! $this->isPastFinish($forgotten)) {
             return;
         }
 
         $shift = $this->shiftToStart($staff, $position);
+
+        if ($forgotten && ! $shift) {
+            return;
+        }
 
         if (! $shift && $upcoming = $this->upcomingShift($staff)) {
             $this->refuse('too_early', "You can clock in from {$this->opensAt($upcoming)->format('g:ia')}.");
@@ -50,22 +59,28 @@ class ClockService
         $this->checkPosition($location, $position);
 
         try {
-            AttendanceRecord::query()->create([
-                'staff_id' => $staff->id,
-                'location_id' => $location->id,
-                'shift_id' => $shift?->id,
-                'day' => $shift->day ?? today(),
-                'is_open' => true,
-                'clocked_in_at' => now(),
-                'clock_in_distance_metres' => $location->distanceTo($position['latitude'], $position['longitude']),
-            ]);
+            DB::transaction(function () use ($staff, $forgotten, $shift, $location, $position) {
+                // It keeps its missing clock-out, for the owner to correct.
+                $forgotten?->breaks()->update(['is_open' => null]);
+                $forgotten?->update(['is_open' => null]);
+
+                AttendanceRecord::query()->create([
+                    'staff_id' => $staff->id,
+                    'location_id' => $location->id,
+                    'shift_id' => $shift?->id,
+                    'day' => $shift->day ?? today(),
+                    'is_open' => true,
+                    'clocked_in_at' => now(),
+                    'clock_in_distance_metres' => $location->distanceTo($position['latitude'], $position['longitude']),
+                ]);
+            });
         } catch (UniqueConstraintViolationException) {
             // The other half of a double tap got here first.
         }
     }
 
     /**
-     * Does nothing if the person has already clocked out.
+     * Does nothing if the person has already clocked out. An open break ends at the same moment.
      *
      * @param  array{latitude: float, longitude: float, accuracy: float}  $position
      */
@@ -78,26 +93,47 @@ class ClockService
         }
 
         $this->checkPosition($record->location, $position);
-        $record->update([
-            'is_open' => null,
-            'clocked_out_at' => now(),
-            'clock_out_distance_metres' => $record->location->distanceTo($position['latitude'], $position['longitude']),
-        ]);
+
+        DB::transaction(function () use ($staff, $record, $position) {
+            $this->endBreak($staff);
+            $record->update([
+                'is_open' => null,
+                'clocked_out_at' => now(),
+                'clock_out_distance_metres' => $record->location->distanceTo($position['latitude'], $position['longitude']),
+            ]);
+        });
+    }
+
+    public function startBreak(Staff $staff): void
+    {
+        try {
+            $this->openRecord($staff)?->breaks()->create(['is_open' => true, 'started_at' => now()]);
+        } catch (UniqueConstraintViolationException) {
+            // Already on a break.
+        }
+    }
+
+    public function endBreak(Staff $staff): void
+    {
+        $this->openRecord($staff)?->breaks()->where('is_open', true)->first()?->update(['is_open' => null, 'ended_at' => now()]);
     }
 
     /**
      * What the Home screen shows. The app doesn't work anything out itself.
+     * While a finished shift is still open, `shift` is the next one if it can be started.
      *
      * @return array{situation: string, record: array<string, mixed>|null, shift: array<string, mixed>|null}
      */
     public function home(Staff $staff): array
     {
         $record = $this->openRecord($staff);
-        $shift = $record ? null : ($this->shiftsReadyToStart($staff)->first() ?? $this->nextShift($staff));
+        $readyShift = $record && ! $this->isPastFinish($record) ? null : $this->shiftsReadyToStart($staff)->first();
+        $shift = $readyShift ?? ($record ? null : $this->nextShift($staff));
         $finished = $record ? null : $this->finishedToday($staff);
 
         return [
             'situation' => match (true) {
+                $record?->breaks->firstWhere('is_open', true) !== null => 'on_break',
                 $record !== null => 'working',
                 $shift && $this->opensAt($shift)->lte(now()) => 'ready',
                 $shift && $this->isUpcoming($shift) => 'too_early',
@@ -117,6 +153,14 @@ class ClockService
     private function openRecord(Staff $staff): ?AttendanceRecord
     {
         return AttendanceRecord::query()->where('staff_id', $staff->id)->where('is_open', true)->first();
+    }
+
+    /**
+     * Without a shift there is no planned finish, so the person clocks out first.
+     */
+    private function isPastFinish(AttendanceRecord $record): bool
+    {
+        return $record->shift !== null && $record->shift->ends_at->lte(now());
     }
 
     private function finishedToday(Staff $staff): ?AttendanceRecord
@@ -235,7 +279,12 @@ class ClockService
             'shift' => $record->shift ? $this->describeShift($record->shift) : null,
             'clocked_in' => $record->clocked_in_at->format('H:i'),
             'clocked_out' => $record->clocked_out_at?->format('H:i'),
-            'worked_minutes' => (int) $record->clocked_in_at->diffInMinutes($record->clocked_out_at ?? now()),
+            'worked_minutes' => $record->workedMinutes(),
+            'breaks' => $record->breaks->map(fn (AttendanceBreak $break) => [
+                'start' => $break->started_at->format('H:i'),
+                'end' => $break->ended_at?->format('H:i'),
+                'minutes' => $break->minutes(),
+            ]),
         ];
     }
 

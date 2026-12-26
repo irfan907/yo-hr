@@ -1,46 +1,16 @@
 <?php
 
 use App\Models\AttendanceRecord;
-use App\Models\Location;
 use App\Models\Shift;
-use App\Models\Staff;
 use App\Models\User;
 use App\Modules\Business\TestTools;
 use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Testing\TestResponse;
 
 beforeEach(function () {
     $this->travelTo('2026-12-29 08:50');
     $this->location = makeLocation();
     $this->sam = makeStaff();
 });
-
-function makeShift(Staff $staff, string $start = '2026-12-29 09:00', string $end = '2026-12-29 17:00', array $changes = []): Shift
-{
-    return Shift::query()->create([
-        'staff_id' => $staff->id,
-        'location_id' => $staff->locations->first()->id,
-        'day' => substr($start, 0, 10),
-        'starts_at' => $start,
-        'ends_at' => $end,
-        'planned_break_minutes' => 30,
-        'published_at' => now(),
-        ...$changes,
-    ]);
-}
-
-/** One degree of latitude is about 111,195 metres. */
-function clock(string $action, Staff $staff, int $metresAway = 0, array $changes = [], ?Location $at = null): TestResponse
-{
-    $location = $at ?? $staff->locations->first();
-
-    return test()->actingAs($staff, 'staff')->postJson("/api/{$action}", [
-        'latitude' => $location->latitude + $metresAway / 111195,
-        'longitude' => $location->longitude,
-        'accuracy' => 10,
-        ...$changes,
-    ]);
-}
 
 test('a person clocks in and out with the server’s time', function () {
     $shift = makeShift($this->sam);
@@ -183,4 +153,56 @@ test('test tools never work in production', function () {
 
     $this->actingAs(User::factory()->create())->get(route('test-tools.edit'))->assertNotFound();
     clock('clock-in', $this->sam)->assertOk();
+});
+
+test('breaks can be taken more than once, and clocking out ends an open one', function () {
+    makeShift($this->sam);
+    $this->travelTo('2026-12-29 09:00');
+    clock('clock-in', $this->sam);
+
+    $this->travelTo('2026-12-29 11:00');
+    $this->postJson('/api/break/start')->assertOk()->assertJsonPath('situation', 'on_break');
+    $this->postJson('/api/break/start')->assertOk();
+    $this->travelTo('2026-12-29 11:15:40');
+    $this->postJson('/api/break/end')->assertJsonPath('situation', 'working')->assertJsonPath('record.breaks.0.minutes', 15)->assertJsonPath('record.worked_minutes', 120);
+    $this->postJson('/api/break/end')->assertOk();
+
+    $this->travelTo('2026-12-29 16:50');
+    $this->postJson('/api/break/start');
+    $this->travelTo('2026-12-29 17:00');
+    clock('clock-out', $this->sam)->assertJsonPath('situation', 'finished')->assertJsonPath('record.breaks.1.end', '17:00');
+
+    expect(AttendanceRecord::sole()->breaks)->toHaveCount(2)
+        ->and(AttendanceRecord::sole()->breakMinutes())->toBe(25)
+        ->and(AttendanceRecord::sole()->workedMinutes())->toBe(455);
+});
+
+test('a missed clock-out does not block the next shift', function () {
+    makeShift($this->sam);
+    $second = makeShift($this->sam, '2026-12-30 09:00', '2026-12-30 17:00');
+    clock('clock-in', $this->sam);
+    $this->postJson('/api/break/start');
+    $first = AttendanceRecord::sole();
+
+    // Before the finish, and until the next shift can start, only this record can be used.
+    $this->travelTo('2026-12-29 23:00');
+    $this->getJson('/api/home')->assertJsonPath('situation', 'on_break')->assertJsonPath('shift', null);
+    clock('clock-in', $this->sam)->assertOk();
+    expect(AttendanceRecord::count())->toBe(1);
+
+    $this->travelTo('2026-12-30 08:55');
+    $this->getJson('/api/home')->assertJsonPath('record.id', $first->id)->assertJsonPath('shift.day', '2026-12-30');
+    clock('clock-in', $this->sam)->assertJsonPath('situation', 'working')->assertJsonPath('record.clocked_in', '08:55');
+
+    expect($first->refresh()->clocked_out_at)->toBeNull()
+        ->and($first->is_open)->toBeNull()
+        ->and(AttendanceRecord::query()->firstWhere('is_open', true)->shift_id)->toBe($second->id);
+});
+
+test('a person can still clock out late', function () {
+    makeShift($this->sam);
+    clock('clock-in', $this->sam);
+
+    $this->travelTo('2026-12-29 20:10');
+    clock('clock-out', $this->sam)->assertOk()->assertJsonPath('record.clocked_out', '20:10');
 });

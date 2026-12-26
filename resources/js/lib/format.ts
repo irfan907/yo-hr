@@ -21,6 +21,10 @@ export function formatMinutes(minutes: number): string {
     const hours = Math.floor(minutes / 60);
     const rest = minutes % 60;
 
+    if (hours === 0 && rest > 0) {
+        return `${rest}m`;
+    }
+
     return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
 }
 
@@ -43,4 +47,22 @@ export function formatShortDay(day: string): string {
     })
         .format(new Date(`${day}T00:00:00Z`))
         .replace(',', '');
+}
+
+/** "9am – 5pm", "10pm – 6am (+1 day)", or "9am – ?" when the end is missing. */
+export function formatTimes(
+    start: string,
+    end: string | null,
+    endsNextDay = false,
+): string {
+    return `${formatTime(start)} – ${end ? formatTime(end) : '?'}${endsNextDay ? ' (+1 day)' : ''}`;
+}
+
+/** "December 2026" from "2026-12-01". */
+export function formatMonth(day: string): string {
+    return new Intl.DateTimeFormat('en-GB', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+    }).format(new Date(`${day}T00:00:00Z`));
 }

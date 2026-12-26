@@ -5,8 +5,10 @@ namespace App\Models;
 use App\Casts\UtcDateTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * What really happened: one clock-in and clock-out, usually for a shift.
@@ -24,6 +26,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property-read Staff $staff
  * @property-read Location $location
  * @property-read Shift|null $shift
+ * @property-read Collection<int, AttendanceBreak> $breaks
  */
 #[Fillable(['staff_id', 'location_id', 'shift_id', 'day', 'is_open', 'clocked_in_at', 'clocked_out_at', 'clock_in_distance_metres', 'clock_out_distance_metres'])]
 class AttendanceRecord extends Model
@@ -50,6 +53,30 @@ class AttendanceRecord extends Model
     public function shift(): BelongsTo
     {
         return $this->belongsTo(Shift::class);
+    }
+
+    /**
+     * @return HasMany<AttendanceBreak, $this>
+     */
+    public function breaks(): HasMany
+    {
+        return $this->hasMany(AttendanceBreak::class)->orderBy('started_at');
+    }
+
+    /**
+     * Whole minutes on break so far, ignoring seconds.
+     */
+    public function breakMinutes(): int
+    {
+        return $this->breaks->sum(fn (AttendanceBreak $break) => $break->minutes());
+    }
+
+    /**
+     * Whole minutes at work so far, without breaks.
+     */
+    public function workedMinutes(): int
+    {
+        return (int) $this->clocked_in_at->startOfMinute()->diffInMinutes(($this->clocked_out_at ?? now())->startOfMinute()) - $this->breakMinutes();
     }
 
     /**
