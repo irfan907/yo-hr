@@ -15,7 +15,7 @@ Every admin screen shows one location. “The owner” below also means a manage
 
 ## Rules
 
-- A shift can be started from 15 minutes before it (a setting) until its planned finish. Only published shifts count.
+- A shift can be started from 15 minutes before it (a setting) until its planned finish. Only published shifts at active locations count.
 - When shifts overlap, the one at the nearest location is used.
 - Covering: someone with a shift to start who is clearly at another of their locations is recorded there. The record has no shift, so it is Unscheduled. Their own shift stays unstarted.
 - Someone with several locations can choose one on Home. It starts on the location of their next shift. Choosing shows only that location's shifts, and clocks in there or not at all. If they don't choose, the server goes by where they are, as above.
@@ -100,7 +100,7 @@ Every admin screen shows one location. “The owner” below also means a manage
 - Turning it on forgets that sign-in's notification address, so nobody's own notifications appear on the tablet.
 - The app hides everything else while the mode is on. It can't stop someone leaving the app: use Guided Access (iPad) or screen pinning (Android).
 - The PIN alone says who is clocking in. It is sent with every request. Ten wrong PINs, for clocking or for turning it off, lock that tablet for five minutes.
-- The clocking rules are the same as in the app, using the tablet's location as the person's position.
+- The clocking rules are the same as in the app, as if the person chose the tablet's location and is standing there. A shift elsewhere doesn't stop them.
 - Every clock-in, clock-out and break needs a photo, unless the owner turns kiosk photos off in that location's settings. Then a photo from an older app is ignored. Checking a PIN without doing anything saves none.
 - Photos are private files that only the owner can open, on the record. Finalising payroll deletes them. `photos:delete-old` runs every day and deletes any older than 90 days, finalised or not. They are never in backups.
 
