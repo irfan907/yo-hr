@@ -2,6 +2,7 @@
 
 namespace App\Modules\Staff;
 
+use App\Models\Kiosk;
 use App\Models\Staff;
 use App\Notifications\StaffInvite;
 use Illuminate\Support\Facades\Hash;
@@ -119,8 +120,25 @@ class StaffLoginService
         $login->forceFill(['push_token' => $pushToken])->save();
     }
 
+    public function forgetPushToken(PersonalAccessToken $login): void
+    {
+        $login->forceFill(['push_token' => null])->save();
+    }
+
     /**
-     * Lets someone use a kiosk. A new PIN replaces the old one.
+     * Whether someone can turn a tablet into a kiosk. Taking it away signs their kiosks out, so it also works for a lost tablet.
+     */
+    public function setKioskMode(Staff $staff, bool $isAllowed): void
+    {
+        $staff->forceFill(['can_use_kiosk_mode' => $isAllowed])->save();
+
+        if (! $isAllowed) {
+            $staff->tokens()->whereIn('id', Kiosk::query()->select('personal_access_token_id'))->delete();
+        }
+    }
+
+    /**
+     * Lets someone clock in on a kiosk. A new PIN replaces the old one.
      *
      * @return string the PIN, which is not saved and can't be shown again
      */

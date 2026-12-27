@@ -10,7 +10,6 @@ use App\Models\Staff;
 use App\Modules\Staff\StaffLoginService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
@@ -32,53 +31,94 @@ class KioskService
     public function __construct(private ClockService $clockService, private StaffLoginService $loginService) {}
 
     /**
-     * @return string the token for the tablet to keep, which is not saved here
+     * Where this person can turn kiosk mode on.
+     *
+     * @return Collection<int, Location>
      */
-    public function setUp(Location $location): string
+    public function locations(Staff $account): Collection
     {
-        if (! $location->is_active) {
-            throw ValidationException::withMessages(['kiosk' => 'Activate this location first.']);
-        }
-
-        $token = Str::random(40);
-        Kiosk::query()->create(['location_id' => $location->id, 'token_hash' => hash('sha256', $token)]);
-
-        return $token;
+        return $account->locations()->where('is_active', true)->get();
     }
 
-    public function find(mixed $token): ?Kiosk
+    /**
+     * The tablet they are signed in on becomes a kiosk, or moves to another location.
+     */
+    public function turnOn(Staff $account, int $locationId): Kiosk
     {
-        return is_string($token)
-            ? Kiosk::query()->where('token_hash', hash('sha256', $token))->whereRelation('location', 'is_active', true)->with('location')->first()
-            : null;
+        $problem = match (true) {
+            ! $account->can_use_kiosk_mode => 'You don’t have permission to use kiosk mode. Ask your manager.',
+            $account->kiosk_pin_hash === null => 'You need a PIN to get out of kiosk mode. Ask your manager for one first.',
+            ! $this->locations($account)->contains($locationId) => 'Choose one of your locations.',
+            default => null,
+        };
+
+        if ($problem) {
+            throw ValidationException::withMessages(['kiosk' => $problem]);
+        }
+
+        $login = $account->currentAccessToken();
+        // Nobody's own notifications belong on a shared tablet. The app sends its address again afterwards.
+        $this->loginService->forgetPushToken($login);
+
+        return Kiosk::query()->updateOrCreate(['personal_access_token_id' => $login->id], ['location_id' => $locationId]);
+    }
+
+    /**
+     * Only the PIN of the account the tablet is signed in with works. Safe to repeat if the answer got lost.
+     */
+    public function turnOff(Staff $account, string $pin): void
+    {
+        if (! $this->findStaff($account, $pin)->is($account)) {
+            $this->refuseWrongPin($account, "Only {$account->name}’s PIN can turn off kiosk mode.");
+        }
+
+        Kiosk::query()->where('personal_access_token_id', $account->currentAccessToken()->id)->delete();
+    }
+
+    /**
+     * The kiosk this request comes from.
+     */
+    public function find(Staff $account): Kiosk
+    {
+        return Kiosk::query()
+            ->where('personal_access_token_id', $account->currentAccessToken()->id)
+            ->whereRelation('location', 'is_active', true)
+            ->with('location')
+            ->first() ?? throw ValidationException::withMessages(['kiosk' => 'This tablet isn’t set up for a location any more. Exit kiosk mode and turn it on again.']);
     }
 
     /**
      * Too many wrong PINs lock this tablet for a few minutes, so PINs can't be guessed.
      */
-    public function findStaff(Kiosk $kiosk, string $pin): Staff
+    public function findStaff(Staff $account, string $pin): Staff
     {
-        $limit = "kiosk-pin:{$kiosk->id}";
+        $limit = $this->pinLimit($account);
 
         if (RateLimiter::tooManyAttempts($limit, self::WRONG_PINS_ALLOWED)) {
             throw ValidationException::withMessages(['pin' => 'Too many wrong PINs. Try again in '.ceil(RateLimiter::availableIn($limit) / 60).' min.']);
         }
 
-        $staff = $this->loginService->findByPin($pin);
+        return $this->loginService->findByPin($pin) ?? $this->refuseWrongPin($account, 'That PIN is wrong. Try again.');
+    }
 
-        if (! $staff) {
-            RateLimiter::hit($limit, self::LOCKED_SECONDS);
+    private function refuseWrongPin(Staff $account, string $message): never
+    {
+        RateLimiter::hit($this->pinLimit($account), self::LOCKED_SECONDS);
 
-            throw ValidationException::withMessages(['pin' => 'That PIN is wrong. Try again.']);
-        }
+        throw ValidationException::withMessages(['pin' => $message]);
+    }
 
-        return $staff;
+    private function pinLimit(Staff $account): string
+    {
+        return "kiosk-pin:{$account->currentAccessToken()->id}";
     }
 
     /**
      * Does nothing if it was already done, so a double tap is safe.
+     *
+     * @param  string  $photo  the JPEG itself
      */
-    public function clock(Kiosk $kiosk, Staff $staff, KioskAction $action, UploadedFile $photo, bool $withoutShift): void
+    public function clock(Kiosk $kiosk, Staff $staff, KioskAction $action, string $photo, bool $withoutShift): void
     {
         // The tablet stays at its location, so that is where the person is.
         $position = [...$kiosk->location->only(['latitude', 'longitude']), 'accuracy' => 0.0];
@@ -99,7 +139,12 @@ class KioskService
                 return;
             }
 
-            $path = $photo->store('attendance-photos', AttendancePhoto::DISK) ?: throw new RuntimeException('Could not save the photo.');
+            $path = 'attendance-photos/'.Str::random(40).'.jpg';
+
+            if (! Storage::disk(AttendancePhoto::DISK)->put($path, $photo)) {
+                throw new RuntimeException('Could not save the photo.');
+            }
+
             $record->photos()->create(['action' => $action, 'path' => $path, 'taken_at' => now()]);
         });
     }

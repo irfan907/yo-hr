@@ -76,9 +76,13 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 
 ### Kiosk
 
-- A shared tablet at one location, open at `/kiosk` in its browser. Nobody is signed in on it.
-- The owner signs in on the tablet once and chooses Use as kiosk on Locations. That signs them out and leaves a long-lasting cookie. Removing the kiosk there stops it working.
-- The PIN alone says who someone is. It is sent with every request. Ten wrong PINs lock that tablet for five minutes.
+- Kiosk mode turns the staff app on a shared tablet into a PIN screen for one location. There is no web version.
+- Someone with "Can use kiosk mode" (ticked by the owner on their staff page) and a PIN signs in to the app on the tablet and turns it on, for one of their own active locations.
+- The tablet stays signed in as that person. A `kiosks` row belongs to that sign-in, so signing it out ends the kiosk too: after deactivating them, a password reset, or taking the permission away.
+- Only that person's PIN turns kiosk mode off. If they forget it, the owner creates a new one.
+- Turning it on forgets that sign-in's notification address, so nobody's own notifications appear on the tablet.
+- The app hides everything else while the mode is on. It can't stop someone leaving the app: use Guided Access (iPad) or screen pinning (Android).
+- The PIN alone says who is clocking in. It is sent with every request. Ten wrong PINs, for clocking or for turning it off, lock that tablet for five minutes.
 - The clocking rules are the same as in the app, using the tablet's location as the person's position.
 - Every clock-in, clock-out and break needs a photo. Checking a PIN without doing anything saves none.
 - Photos are private files that only the owner can open, on the record. Finalising payroll deletes them. `photos:delete-old` runs every day and deletes any older than 90 days, finalised or not. They are never in backups.
@@ -98,10 +102,10 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - AttendanceService.php: everything shown, including flags, statuses, Today, the list and My hours
 - RecordsController.php, RecordService.php: correcting, approving, reopening and adding records
 - HoursAppController.php: My hours in the app
-- KioskController.php, KioskService.php: the kiosk, its photos and setting it up
+- KioskController.php, KioskService.php: kiosk mode in the app, and its photos
 - app/Enums: AttendanceFlag, RecordStatus, KioskAction
 - Models: AttendanceRecord, AttendanceBreak, StaffRequest, Kiosk, AttendancePhoto
-- Pages: resources/js/pages/attendance (today, index, record, create), resources/js/pages/kiosk.tsx
+- Pages: resources/js/pages/attendance (today, index, record, create)
 - Tests: tests/Feature/ClockTest.php (app), tests/Feature/AttendanceTest.php (owner), tests/Feature/RequestTest.php, tests/Feature/RecordTest.php, tests/Feature/KioskTest.php
 - RequestAppController.php, RequestsController.php, RequestService.php: staff requests and the owner's answers
 
@@ -114,6 +118,9 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - `GET /api/hours`: `week` (any day in it, or empty for this week)
 - `GET /api/requests`, `POST /api/requests`: `type`, `day`, `time`, `message`
 - `POST /api/requests/location`: `action` (`clock-in` or `clock-out`), the position if known, `without_shift`, `location_id`, `message`
+- `GET /api/kiosk`: whether they can use kiosk mode, and their locations
+- `POST /api/kiosk/on`: `location_id`. `POST /api/kiosk/off`: `pin`
+- `POST /api/kiosk/pin`: `pin`. `POST /api/kiosk/clock`: `pin`, `action`, `without_shift`, `photo` (a JPEG as base64). Both answer with the person's name and Home
 - A refusal is a 422 whose error key says why: `too_early`, `too_far`, `inaccurate`, `no_shift` or `location_id` (choose a location).
 
 ## Works with

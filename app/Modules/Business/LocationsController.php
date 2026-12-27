@@ -4,7 +4,6 @@ namespace App\Modules\Business;
 
 use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
-use App\Models\Kiosk;
 use App\Models\Location;
 use App\Models\Shift;
 use App\Modules\Rota\RotaService;
@@ -20,14 +19,9 @@ class LocationsController extends Controller
     {
         return Inertia::render('business/locations', [
             'locations' => Location::query()
-                ->with('kiosks:id,location_id,created_at')
                 ->orderByDesc('is_active')
                 ->orderBy('name')
-                ->get(['id', 'name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres', 'is_active'])
-                ->map(fn (Location $location) => [
-                    ...$location->attributesToArray(),
-                    'kiosks' => $location->kiosks->map(fn (Kiosk $kiosk) => ['id' => $kiosk->id, 'set_up_on' => $kiosk->created_at->toDateString()]),
-                ]),
+                ->get(['id', 'name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres', 'is_active']),
         ]);
     }
 

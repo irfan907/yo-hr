@@ -7,11 +7,11 @@ use App\Models\Kiosk;
 use App\Models\Location;
 use App\Models\Staff;
 use App\Models\User;
-use App\Modules\Attendance\KioskService;
 use App\Modules\Staff\StaffLoginService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
+use Laravel\Sanctum\PersonalAccessToken;
 
 beforeEach(function () {
     Storage::fake('local');
@@ -23,41 +23,114 @@ function givePin(Staff $staff): string
     return app(StaffLoginService::class)->createPin($staff);
 }
 
-/** Use the tablet at a location, with nobody signed in. */
-function kiosk(string $pin, ?string $action = null, array $changes = [], ?Location $at = null): TestResponse
+/** Sign in to the app on a tablet, as someone who can turn on kiosk mode there. */
+function signInTablet(Location $location): Staff
 {
-    static $tokens = [];
-    $location = $at ?? Location::query()->firstOrFail();
-    $token = Kiosk::query()->where('location_id', $location->id)->exists()
-        ? $tokens[$location->id]
-        : $tokens[$location->id] = app(KioskService::class)->setUp($location);
+    $account = makeStaff("Morgan Miles {$location->name}", location: $location);
+    app(StaffLoginService::class)->setKioskMode($account, true);
+    givePin($account);
 
-    return test()->withCookie('kiosk', $token)->post($action ? '/kiosk/clock' : '/kiosk/pin', [
-        'pin' => $pin,
-        ...($action ? ['action' => $action, 'photo' => UploadedFile::fake()->image('photo.jpg')] : []),
-        ...$changes,
-    ], ['Accept' => 'application/json']);
+    return $account->withAccessToken($account->createToken('Tablet')->accessToken);
 }
 
-test('the owner turns a tablet into a kiosk, which signs them out', function () {
-    $location = makeLocation();
-    $response = $this->actingAs(User::factory()->create())->post(route('kiosk.store', $location))->assertRedirect(route('kiosk.show'));
+/** What the tablet sends, signed in as the person who turned kiosk mode on. */
+function tablet(Staff $account, string $path, array $fields = []): TestResponse
+{
+    return test()->actingAs($account, 'staff')->post("/api/kiosk/{$path}", $fields, ['Accept' => 'application/json']);
+}
 
-    $this->assertGuest('web');
-    $this->withCookie('kiosk', $response->getCookie('kiosk')->getValue())->get(route('kiosk.show'))
-        ->assertInertia(fn ($page) => $page->component('kiosk')->where('location', $location->name));
-    $this->get(route('home'))->assertRedirect(route('login'));
+/** Use the tablet at a location, turning on kiosk mode the first time. */
+function kiosk(string $pin, ?string $action = null, array $changes = [], ?Location $at = null): TestResponse
+{
+    $location = $at ?? Location::query()->firstOrFail();
+    $kiosk = Kiosk::query()->firstWhere('location_id', $location->id);
+
+    if ($kiosk) {
+        $login = PersonalAccessToken::query()->findOrFail($kiosk->personal_access_token_id);
+        $account = $login->tokenable->withAccessToken($login);
+    } else {
+        tablet($account = signInTablet($location), 'on', ['location_id' => $location->id])->assertOk()->assertJson(['location' => $location->name]);
+    }
+
+    return tablet($account, $action ? 'clock' : 'pin', [
+        'pin' => $pin,
+        ...($action ? ['action' => $action, 'photo' => base64_encode(UploadedFile::fake()->image('photo.jpg')->getContent())] : []),
+        ...$changes,
+    ]);
+}
+
+test('someone with permission turns kiosk mode on, and only their PIN turns it off', function () {
+    $location = makeLocation();
+    $account = signInTablet($location);
+    $account->currentAccessToken()->forceFill(['push_token' => 'ExponentPushToken[a]'])->save();
+    $samsPin = givePin(makeStaff());
+    $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertExactJson(['can_use' => true, 'locations' => [['id' => $location->id, 'name' => $location->name]]]);
+
+    tablet($account, 'on', ['location_id' => $location->id])->assertOk()->assertExactJson(['location' => $location->name]);
+    expect(Kiosk::sole()->location_id)->toBe($location->id)->and($account->currentAccessToken()->refresh()->push_token)->toBeNull();
+
+    tablet($account, 'off', ['pin' => $samsPin])->assertJsonValidationErrors(['pin' => 'Only Morgan Miles']);
+    tablet($account, 'off', ['pin' => 'nope'])->assertJsonValidationErrors('pin');
+    expect(Kiosk::query()->count())->toBe(1);
+
+    $pin = givePin($account);
+    tablet($account, 'off', ['pin' => $pin])->assertNoContent();
+    // The first answer may not have reached the tablet.
+    tablet($account, 'off', ['pin' => $pin])->assertNoContent();
+    expect(Kiosk::query()->count())->toBe(0);
+    tablet($account, 'pin', ['pin' => $samsPin])->assertJsonValidationErrors('kiosk');
 });
 
-test('only the owner can set up or remove kiosks and see photos', function () {
+test('kiosk mode needs permission, a PIN and one of their own active locations', function () {
+    $location = makeLocation();
+    $account = signInTablet($location);
+    $turnOn = fn (Location $at) => tablet($account, 'on', ['location_id' => $at->id]);
+
+    $turnOn(makeLocation('Not theirs'))->assertJsonValidationErrors('kiosk');
+    $location->update(['is_active' => false]);
+    $turnOn($location)->assertJsonValidationErrors('kiosk');
+    $location->update(['is_active' => true]);
+
+    app(StaffLoginService::class)->removePin($account);
+    $turnOn($location)->assertJsonValidationErrors(['kiosk' => 'PIN']);
+    givePin($account);
+
+    $account->forceFill(['can_use_kiosk_mode' => false])->save();
+    $turnOn($location)->assertJsonValidationErrors(['kiosk' => 'permission']);
+    $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertExactJson(['can_use' => false, 'locations' => []]);
+    expect(Kiosk::query()->count())->toBe(0);
+});
+
+test('the owner gives the permission, and taking it away signs out only the kiosk', function () {
+    $this->actingAs(User::factory()->create());
+    $sam = makeStaff();
+    $this->put(route('staff.kiosk-mode', $sam), ['can_use_kiosk_mode' => true])->assertRedirect();
+    $this->get(route('staff.edit', $sam))->assertInertia(fn ($page) => $page->where('staff.can_use_kiosk_mode', true));
+
+    $phone = $sam->createToken('Phone')->accessToken;
+    $tablet = $sam->createToken('Tablet')->accessToken;
+    Kiosk::query()->create(['location_id' => $sam->locations->first()->id, 'personal_access_token_id' => $tablet->id]);
+
+    $this->put(route('staff.kiosk-mode', $sam), ['can_use_kiosk_mode' => false])->assertRedirect();
+    expect($sam->tokens()->pluck('id')->all())->toBe([$phone->id])->and(Kiosk::query()->count())->toBe(0);
+});
+
+test('only the owner can give the permission and see photos, and only staff can use a kiosk', function () {
     $sam = makeStaff();
     kiosk(givePin($sam), 'clock_in', ['without_shift' => '1'])->assertOk();
+    auth()->forgetGuards();
 
-    $this->post(route('kiosk.store', Location::sole()))->assertRedirect(route('login'));
-    $this->delete(route('kiosk.destroy', Kiosk::sole()))->assertRedirect(route('login'));
+    $this->put(route('staff.kiosk-mode', $sam), ['can_use_kiosk_mode' => true])->assertRedirect(route('login'));
     $this->get(route('attendance-photos.show', AttendancePhoto::sole()))->assertRedirect(route('login'));
     $this->post(route('staff.pin.store', $sam))->assertRedirect(route('login'));
     $this->post(route('pay.finalise'))->assertRedirect(route('login'));
+
+    $this->actingAs(User::factory()->create(), 'web');
+    auth()->shouldUse('web');
+
+    foreach (['on', 'off', 'pin', 'clock'] as $path) {
+        $this->postJson("/api/kiosk/{$path}")->assertUnauthorized();
+    }
 });
 
 test('a person clocks in, takes a break and clocks out, with a photo each time', function () {
@@ -106,7 +179,7 @@ test('a photo is needed, and a double tap makes one record and one photo', funct
     makeShift($sam);
     $pin = givePin($sam);
     kiosk($pin, 'clock_in', ['photo' => ''])->assertJsonValidationErrors('photo');
-    kiosk($pin, 'clock_in', ['photo' => UploadedFile::fake()->create('page.html', 1, 'text/html')])->assertJsonValidationErrors('photo');
+    kiosk($pin, 'clock_in', ['photo' => base64_encode('<html></html>')])->assertJsonValidationErrors('photo');
     expect(AttendanceRecord::query()->count())->toBe(0);
 
     kiosk($pin, 'clock_in')->assertOk();
@@ -145,14 +218,12 @@ test('too many wrong PINs lock the kiosk for five minutes', function () {
     kiosk($pin)->assertOk();
 });
 
-test('a PIN is no use on a device that is not a kiosk, or was removed', function () {
+test('a kiosk stops when its location closes', function () {
     $pin = givePin(makeStaff());
-    $this->postJson('/kiosk/pin', ['pin' => $pin])->assertForbidden();
-
     kiosk($pin)->assertOk();
-    $token = app(KioskService::class)->setUp(Location::sole());
-    $this->actingAs(User::factory()->create())->delete(route('kiosk.destroy', Kiosk::query()->latest('id')->first()));
-    $this->withCookie('kiosk', $token)->postJson('/kiosk/pin', ['pin' => $pin])->assertForbidden();
+
+    Location::sole()->update(['is_active' => false]);
+    kiosk($pin)->assertJsonValidationErrors('kiosk');
 });
 
 test('finalising payroll deletes that period’s photos and nothing else', function () {

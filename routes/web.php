@@ -12,7 +12,6 @@ use App\Modules\Rota\RotaController;
 use App\Modules\Staff\PayTypesController;
 use App\Modules\Staff\StaffController;
 use App\Modules\Staff\StaffPagesController;
-use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Route;
 
 // The admin panel is everything under /admin, with its login pages set in config/fortify.php.
@@ -27,8 +26,6 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::post('locations', [LocationsController::class, 'store'])->name('locations.store');
     Route::put('locations/{location}', [LocationsController::class, 'update'])->name('locations.update');
     Route::patch('locations/{location}/status', [LocationsController::class, 'updateStatus'])->name('locations.status');
-    Route::post('locations/{location}/kiosk', [KioskController::class, 'store'])->name('kiosk.store');
-    Route::delete('kiosks/{kiosk}', [KioskController::class, 'destroy'])->name('kiosk.destroy');
 
     // Only on test copies. In production these answer "not found".
     Route::get('test-tools', [TestToolsController::class, 'edit'])->name('test-tools.edit');
@@ -47,6 +44,7 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::post('staff/{staff}/invite', [StaffController::class, 'invite'])->name('staff.invite');
     Route::post('staff/{staff}/pin', [StaffController::class, 'createPin'])->name('staff.pin.store');
     Route::delete('staff/{staff}/pin', [StaffController::class, 'removePin'])->name('staff.pin.destroy');
+    Route::put('staff/{staff}/kiosk-mode', [StaffController::class, 'updateKioskMode'])->name('staff.kiosk-mode');
     Route::patch('staff/{staff}/status', [StaffController::class, 'updateStatus'])->name('staff.status');
 
     Route::get('pay-types', [PayTypesController::class, 'index'])->name('pay-types.index');
@@ -89,14 +87,6 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::put('attendance/{record}/approve', [RecordsController::class, 'approve'])->name('records.approve');
     Route::put('attendance/{record}/reopen', [RecordsController::class, 'reopen'])->name('records.reopen');
     Route::put('requests/{staffRequest}', [RequestsController::class, 'update'])->name('requests.update');
-});
-
-// The shared tablet. There is no login: the device's cookie and the person's PIN are checked each time.
-// A tablet stays open longer than a session lasts, so it can't use the usual form token. The PIN does that job.
-Route::middleware('throttle:120,1')->withoutMiddleware(PreventRequestForgery::class)->group(function () {
-    Route::get('kiosk', [KioskController::class, 'show'])->name('kiosk.show');
-    Route::post('kiosk/pin', [KioskController::class, 'checkPin'])->name('kiosk.pin');
-    Route::post('kiosk/clock', [KioskController::class, 'clock'])->name('kiosk.clock');
 });
 
 // Public pages that staff open from an email
