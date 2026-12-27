@@ -206,7 +206,7 @@ export default function Rota({
             <Head title="Rota" />
 
             <div className="px-4 py-6">
-                <div className="flex flex-wrap items-start justify-between gap-x-4">
+                <div className="flex flex-wrap items-start justify-between gap-x-4 max-sm:mb-4">
                     <Heading
                         title="Rota"
                         description="Plan who works, where and when"
@@ -269,7 +269,7 @@ export default function Rota({
 
                 <ul
                     aria-label="Publishing"
-                    className="mb-4 flex flex-wrap gap-x-6 gap-y-2 text-sm"
+                    className="mb-4 grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-4"
                 >
                     {locations
                         .filter(
@@ -279,13 +279,15 @@ export default function Rota({
                         .map((location) => (
                             <li
                                 key={location.id}
-                                className="flex min-h-9 items-center gap-2"
+                                className="flex min-h-16 items-center justify-between gap-4 rounded-xl border bg-card px-4 py-3"
                             >
-                                <span className="font-medium">
-                                    {location.name}
-                                </span>
-                                <span className="text-muted-foreground">
-                                    {publishStatus(location)}
+                                <span className="min-w-0">
+                                    <span className="block font-medium">
+                                        {location.name}
+                                    </span>
+                                    <span className="block text-muted-foreground">
+                                        {publishStatus(location)}
+                                    </span>
                                 </span>
                                 {(!location.is_published ||
                                     location.draft_count > 0) && (
@@ -304,20 +306,20 @@ export default function Rota({
                 </ul>
 
                 {shifts.length === 0 && (
-                    <div className="mb-4 flex flex-col items-center gap-4 rounded-lg border border-dashed p-8 text-center">
+                    <div className="mb-4 flex flex-col items-center gap-4 rounded-xl border border-dashed p-8 text-center">
                         <p className="font-medium">No shifts this week</p>
                         {actions}
                     </div>
                 )}
 
                 {staff.length > 0 && (
-                    <div className="overflow-x-auto rounded-lg border">
+                    <div className="overflow-x-auto rounded-xl border bg-card">
                         <table className="w-full min-w-[60rem] table-fixed border-collapse text-sm">
                             <thead>
                                 <tr className="border-b">
                                     <th
                                         scope="col"
-                                        className="sticky left-0 z-10 w-40 bg-background p-3 text-left font-medium"
+                                        className="sticky left-0 z-10 w-40 bg-card p-3 text-left font-medium"
                                     >
                                         Staff
                                     </th>
@@ -348,7 +350,7 @@ export default function Rota({
                                     >
                                         <th
                                             scope="row"
-                                            className="sticky left-0 z-10 bg-background p-3 text-left align-top font-medium"
+                                            className="sticky left-0 z-10 bg-card p-3 text-left align-top font-medium"
                                         >
                                             {person.name}
                                             <span className="block text-xs font-normal text-muted-foreground">

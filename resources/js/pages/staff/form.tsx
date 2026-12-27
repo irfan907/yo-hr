@@ -4,6 +4,7 @@ import { useClipboard } from '@/hooks/use-clipboard';
 import StaffController from '@/actions/App/Modules/Staff/StaffController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
+import SectionCard from '@/components/section-card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -32,6 +33,7 @@ import {
     formatShortDay,
     formatTime,
 } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { index as locationsIndex } from '@/routes/locations';
 import { index } from '@/routes/staff';
 import { index as payTypesIndex } from '@/routes/pay-types';
@@ -298,16 +300,15 @@ function AppInvite({ staff }: { staff: StaffMember }) {
     };
 
     return (
-        <section className="space-y-4">
-            <div className="flex items-start justify-between gap-4">
-                <Heading
-                    variant="small"
-                    title="Staff app"
-                    description={staff.invite_status}
-                />
-                {staff.is_active && staff.invite_status !== 'Joined' && (
+        <SectionCard
+            title="Staff app"
+            description={staff.invite_status}
+            action={
+                staff.is_active &&
+                staff.invite_status !== 'Joined' && (
                     <Button
                         variant="outline"
+                        size="sm"
                         onClick={send}
                         disabled={isSending}
                     >
@@ -315,32 +316,37 @@ function AppInvite({ staff }: { staff: StaffMember }) {
                             ? 'Send invite'
                             : 'Send a new invite'}
                     </Button>
-                )}
-            </div>
-            <InputError message={error} />
-            {link && (
-                <div className="grid gap-2 rounded-lg border p-4">
-                    <Label htmlFor="invite-link">
-                        Invite emailed to {staff.email}. You can also share this
-                        link, which is only shown now:
-                    </Label>
-                    <div className="flex gap-2">
-                        <Input
-                            id="invite-link"
-                            value={link}
-                            readOnly
-                            onFocus={(event) => event.target.select()}
-                        />
-                        <Button
-                            variant="outline"
-                            onClick={() => void copy(link)}
-                        >
-                            {copied ? 'Copied' : 'Copy'}
-                        </Button>
-                    </div>
-                </div>
+                )
+            }
+        >
+            {(error || link) && (
+                <>
+                    <InputError message={error} />
+                    {link && (
+                        <div className="grid gap-2">
+                            <Label htmlFor="invite-link">
+                                Invite emailed to {staff.email}. You can also
+                                share this link, which is only shown now:
+                            </Label>
+                            <div className="flex gap-2">
+                                <Input
+                                    id="invite-link"
+                                    value={link}
+                                    readOnly
+                                    onFocus={(event) => event.target.select()}
+                                />
+                                <Button
+                                    variant="outline"
+                                    onClick={() => void copy(link)}
+                                >
+                                    {copied ? 'Copied' : 'Copy'}
+                                </Button>
+                            </div>
+                        </div>
+                    )}
+                </>
             )}
-        </section>
+        </SectionCard>
     );
 }
 
@@ -379,20 +385,18 @@ function Kiosk({ staff }: { staff: StaffMember }) {
         );
 
     return (
-        <section className="space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-                <Heading
-                    variant="small"
-                    title="Kiosk"
-                    description={
-                        staff.has_kiosk_pin
-                            ? 'Can clock in on a work tablet with a PIN'
-                            : 'Can’t use a work tablet without a PIN'
-                    }
-                />
+        <SectionCard
+            title="Kiosk"
+            description={
+                staff.has_kiosk_pin
+                    ? 'Can clock in on a work tablet with a PIN'
+                    : 'Can’t use a work tablet without a PIN'
+            }
+            action={
                 <div className="flex gap-2">
                     <Button
                         variant="outline"
+                        size="sm"
                         onClick={create}
                         disabled={isSaving}
                     >
@@ -403,6 +407,7 @@ function Kiosk({ staff }: { staff: StaffMember }) {
                     {staff.has_kiosk_pin && (
                         <Button
                             variant="outline"
+                            size="sm"
                             onClick={remove}
                             disabled={isSaving}
                         >
@@ -410,7 +415,8 @@ function Kiosk({ staff }: { staff: StaffMember }) {
                         </Button>
                     )}
                 </div>
-            </div>
+            }
+        >
             {pin && (
                 <p className="rounded-lg border p-4 text-sm">
                     Give {staff.name} this PIN. It’s only shown now:{' '}
@@ -447,7 +453,7 @@ function Kiosk({ staff }: { staff: StaffMember }) {
                     </p>
                 </div>
             </div>
-        </section>
+        </SectionCard>
     );
 }
 
@@ -475,20 +481,19 @@ function PayHistory({
             .join(', ');
 
     return (
-        <section className="space-y-4">
-            <div className="flex items-start justify-between gap-4">
-                <Heading
-                    variant="small"
-                    title="Pay"
-                    description="Every change is kept, newest first"
-                />
-                <Button variant="outline" onClick={onChange}>
+        <SectionCard
+            isFlush
+            title="Pay"
+            description="Every change is kept, newest first"
+            action={
+                <Button variant="outline" size="sm" onClick={onChange}>
                     Change pay
                 </Button>
-            </div>
-            <ul className="divide-y rounded-lg border">
+            }
+        >
+            <ul className="divide-y">
                 {staff.pay_history.map((line) => (
-                    <li key={line.id} className="space-y-1 p-4 text-sm">
+                    <li key={line.id} className="space-y-1 px-5 py-4 text-sm">
                         <p className="flex items-center gap-2 font-medium">
                             From {formatDay(line.starts_on)}
                             {line.id === staff.current_pay_id && (
@@ -501,7 +506,7 @@ function PayHistory({
                     </li>
                 ))}
             </ul>
-        </section>
+        </SectionCard>
     );
 }
 
@@ -544,75 +549,86 @@ export default function StaffForm({
         <>
             <Head title={staff?.name ?? 'Add staff'} />
 
-            <div className="max-w-2xl space-y-12 px-4 py-6">
-                <Form
-                    {...(staff
-                        ? StaffController.update.form(staff.id)
-                        : StaffController.store.form())}
-                    options={{ preserveScroll: true }}
-                    className="space-y-6"
+            <div className={cn('px-4 py-6', !staff && 'max-w-2xl')}>
+                <div className="flex items-start justify-between gap-4">
+                    <Heading
+                        title={staff?.name ?? 'Add staff'}
+                        description={
+                            staff && !staff.is_active
+                                ? `Inactive${staff.left_on ? ` since ${formatDay(staff.left_on)}` : ''}`
+                                : undefined
+                        }
+                    />
+                    {staff && (
+                        <Button
+                            variant="outline"
+                            onClick={() => setOpenDialog('status')}
+                        >
+                            {staff.is_active ? 'Deactivate' : 'Activate'}
+                        </Button>
+                    )}
+                </div>
+
+                <div
+                    className={cn(
+                        'grid items-start gap-4',
+                        staff && 'xl:grid-cols-2',
+                    )}
                 >
-                    {({ processing, errors }) => (
-                        <>
-                            <div className="flex items-start justify-between gap-4">
-                                <Heading
-                                    title={staff?.name ?? 'Add staff'}
-                                    description={
-                                        staff && !staff.is_active
-                                            ? `Inactive${staff.left_on ? ` since ${formatDay(staff.left_on)}` : ''}`
-                                            : undefined
-                                    }
-                                />
-                                {staff && (
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        onClick={() => setOpenDialog('status')}
-                                    >
-                                        {staff.is_active
-                                            ? 'Deactivate'
-                                            : 'Activate'}
-                                    </Button>
-                                )}
-                            </div>
-
-                            <DetailFields
-                                staff={staff}
-                                locations={locations}
-                                today={today}
-                                errors={errors}
-                            />
-
-                            {!staff && (
-                                <>
-                                    <Heading
-                                        variant="small"
-                                        title="Pay"
-                                        description="Applies from the start date"
-                                    />
-                                    <PayFields
-                                        payTypes={payTypes}
+                    <Form
+                        {...(staff
+                            ? StaffController.update.form(staff.id)
+                            : StaffController.store.form())}
+                        options={{ preserveScroll: true }}
+                        className="min-w-0 space-y-4"
+                    >
+                        {({ processing, errors }) => (
+                            <>
+                                <SectionCard title="Details">
+                                    <DetailFields
+                                        staff={staff}
+                                        locations={locations}
+                                        today={today}
                                         errors={errors}
                                     />
-                                </>
-                            )}
+                                    {staff && (
+                                        <Button disabled={processing}>
+                                            Save details
+                                        </Button>
+                                    )}
+                                </SectionCard>
 
-                            <Button disabled={processing}>
-                                {staff ? 'Save details' : 'Add staff'}
-                            </Button>
-                        </>
+                                {!staff && (
+                                    <>
+                                        <SectionCard
+                                            title="Pay"
+                                            description="Applies from the start date"
+                                        >
+                                            <PayFields
+                                                payTypes={payTypes}
+                                                errors={errors}
+                                            />
+                                        </SectionCard>
+                                        <Button disabled={processing}>
+                                            Add staff
+                                        </Button>
+                                    </>
+                                )}
+                            </>
+                        )}
+                    </Form>
+
+                    {staff && (
+                        <div className="grid min-w-0 gap-4">
+                            <PayHistory
+                                staff={staff}
+                                onChange={() => setOpenDialog('pay')}
+                            />
+                            <AppInvite staff={staff} />
+                            {staff.is_active && <Kiosk staff={staff} />}
+                        </div>
                     )}
-                </Form>
-
-                {staff && <AppInvite staff={staff} />}
-                {staff?.is_active && <Kiosk staff={staff} />}
-
-                {staff && (
-                    <PayHistory
-                        staff={staff}
-                        onChange={() => setOpenDialog('pay')}
-                    />
-                )}
+                </div>
             </div>
 
             {staff && (
@@ -770,5 +786,8 @@ export default function StaffForm({
 }
 
 StaffForm.layout = {
-    breadcrumbs: [{ title: 'Staff', href: index() }],
+    breadcrumbs: [
+        { title: 'Staff', href: index() },
+        { title: 'Staff member', href: index() },
+    ],
 };

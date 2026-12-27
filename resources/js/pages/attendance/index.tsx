@@ -4,6 +4,7 @@ import RecordsController from '@/actions/App/Modules/Attendance/RecordsControlle
 import Heading from '@/components/heading';
 import PeriodNav from '@/components/period-nav';
 import type { Period } from '@/components/period-nav';
+import SummaryCards from '@/components/summary-cards';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -101,6 +102,11 @@ export default function Attendance({
     const chosen = selectable.filter(({ id }) => selected.includes(id ?? 0));
     const earlyStarts = chosen.filter(({ early_minutes }) => early_minutes > 0);
 
+    const countedMinutes = records.reduce(
+        (total, { counted_minutes }) => total + (counted_minutes ?? 0),
+        0,
+    );
+
     const act = (url: string, rows: AttendanceRow[], data = {}) =>
         router.put(
             url,
@@ -126,7 +132,7 @@ export default function Attendance({
             <Head title="Attendance" />
 
             <div className="px-4 py-6">
-                <div className="flex flex-wrap items-start justify-between gap-x-4">
+                <div className="flex flex-wrap items-start justify-between gap-x-4 max-sm:mb-4">
                     <Heading
                         title="Attendance"
                         description="Planned times beside what really happened"
@@ -210,8 +216,31 @@ export default function Attendance({
                     </div>
                 </div>
 
+                {records.length > 0 && (
+                    <SummaryCards
+                        items={[
+                            {
+                                label: 'Counted hours',
+                                value: formatMinutes(countedMinutes),
+                            },
+                            { label: 'Not approved', value: selectable.length },
+                            {
+                                label: 'Flagged',
+                                value: records.filter(
+                                    ({ flags }) => flags.length > 0,
+                                ).length,
+                            },
+                            {
+                                label: 'No record',
+                                value: records.filter(({ id }) => id === null)
+                                    .length,
+                            },
+                        ]}
+                    />
+                )}
+
                 {chosen.length > 0 && (
-                    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted px-4 py-2 text-sm">
+                    <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border bg-muted px-4 py-2 text-sm">
                         <span className="mr-2 font-medium">
                             {chosen.length} selected
                         </span>
@@ -266,7 +295,7 @@ export default function Attendance({
                 )}
 
                 {records.length === 0 ? (
-                    <p className="rounded-lg border border-dashed p-8 text-center font-medium">
+                    <p className="rounded-xl border border-dashed p-8 text-center font-medium">
                         {filters.staff ||
                         filters.location ||
                         filters.show !== 'all'
@@ -274,7 +303,7 @@ export default function Attendance({
                             : `No attendance this ${period.type}`}
                     </p>
                 ) : (
-                    <div className="overflow-x-auto rounded-lg border">
+                    <div className="overflow-x-auto rounded-xl border bg-card">
                         <table className="w-full min-w-[56rem] text-sm">
                             <thead>
                                 <tr className="border-b text-left [&>th]:p-3 [&>th]:font-medium">

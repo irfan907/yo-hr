@@ -5,6 +5,8 @@ import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import PeriodNav from '@/components/period-nav';
 import type { Period } from '@/components/period-nav';
+import SectionCard from '@/components/section-card';
+import SummaryCards from '@/components/summary-cards';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -28,7 +30,6 @@ import {
     formatMoney,
     formatShortDay,
 } from '@/lib/format';
-import { index as attendance } from '@/routes/attendance';
 import { exportMethod as exportPay, index } from '@/routes/pay';
 import { show as showRecord } from '@/routes/records';
 
@@ -107,7 +108,7 @@ function OvertimeRow({ week }: { week: OvertimeWeek }) {
         );
 
     return (
-        <li className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-3 last:border-b-0">
+        <li className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-3 last:border-b-0">
             <div className="w-40">
                 <p className="font-medium">{week.staff}</p>
                 <p className="text-muted-foreground">
@@ -198,7 +199,7 @@ function PartMonthRow({ month, person }: { month: string; person: PartMonth }) {
     });
 
     return (
-        <li className="border-b px-4 py-3 last:border-b-0">
+        <li className="border-b px-5 py-3 last:border-b-0">
             <form
                 className="flex flex-wrap items-center gap-x-4 gap-y-2"
                 onSubmit={(event) => {
@@ -258,6 +259,9 @@ export default function Pay({
     const urlFor = (type: string, date: string) =>
         index({ query: { period: type, date } }).url;
 
+    const sum = (column: 'counted_minutes' | 'overtime_pay_pence') =>
+        rows.reduce((result, row) => result + row[column], 0);
+
     const rate = (row: Row) => {
         if (row.hourly_rate_pence !== null) {
             return `${money(row.hourly_rate_pence)} an hour`;
@@ -271,7 +275,7 @@ export default function Pay({
             <Head title="Hours and pay" />
 
             <div className="px-4 py-6">
-                <div className="flex flex-wrap items-start justify-between gap-x-4">
+                <div className="flex flex-wrap items-start justify-between gap-x-4 max-sm:mb-4">
                     <Heading
                         title="Hours and pay"
                         description="Gross pay before tax, from approved records only"
@@ -287,7 +291,7 @@ export default function Pay({
                     )}
                 </div>
 
-                <div className="mb-6 flex flex-wrap items-center gap-2">
+                <div className="mb-4 flex flex-wrap items-center gap-2">
                     <PeriodNav
                         period={period}
                         urlFor={(date) => urlFor(period.type, date)}
@@ -311,20 +315,29 @@ export default function Pay({
                     </Select>
                 </div>
 
-                <div className="space-y-8 text-sm">
+                <SummaryCards
+                    items={[
+                        { label: 'Gross pay', value: money(total) },
+                        {
+                            label: 'Counted hours',
+                            value: formatMinutes(sum('counted_minutes')),
+                        },
+                        {
+                            label: 'Overtime pay',
+                            value: money(sum('overtime_pay_pence')),
+                        },
+                        { label: 'Left out', value: warnings.length },
+                    ]}
+                />
+
+                <div className="space-y-4 text-sm">
                     {warnings.length > 0 && (
-                        <section aria-labelledby="left-out">
-                            <h2
-                                id="left-out"
-                                className="mb-3 text-base font-medium"
-                            >
-                                Left out of these totals
-                            </h2>
-                            <ul className="rounded-lg border">
+                        <SectionCard title="Left out of these totals" isFlush>
+                            <ul className="max-h-80 overflow-y-auto">
                                 {warnings.map((warning, position) => (
                                     <li
                                         key={position}
-                                        className="flex flex-wrap gap-x-4 border-b px-4 py-3 last:border-b-0"
+                                        className="flex flex-wrap gap-x-4 border-b px-5 py-3 last:border-b-0"
                                     >
                                         <span className="w-40 font-medium">
                                             {warning.staff}
@@ -345,18 +358,12 @@ export default function Pay({
                                     </li>
                                 ))}
                             </ul>
-                        </section>
+                        </SectionCard>
                     )}
 
                     {overtime.length > 0 && (
-                        <section aria-labelledby="overtime">
-                            <h2
-                                id="overtime"
-                                className="mb-3 text-base font-medium"
-                            >
-                                Overtime
-                            </h2>
-                            <ul className="rounded-lg border">
+                        <SectionCard title="Overtime" isFlush>
+                            <ul>
                                 {overtime.map((week) => (
                                     <OvertimeRow
                                         key={`${week.staff_id}-${week.starts_on}-${week.approved_minutes}-${week.worked_minutes}`}
@@ -364,18 +371,12 @@ export default function Pay({
                                     />
                                 ))}
                             </ul>
-                        </section>
+                        </SectionCard>
                     )}
 
                     {partMonths.length > 0 && (
-                        <section aria-labelledby="part-months">
-                            <h2
-                                id="part-months"
-                                className="mb-3 text-base font-medium"
-                            >
-                                Salary for part of a month
-                            </h2>
-                            <ul className="rounded-lg border">
+                        <SectionCard title="Salary for part of a month" isFlush>
+                            <ul>
                                 {partMonths.map((person) => (
                                     <PartMonthRow
                                         key={`${person.staff_id}-${period.from}`}
@@ -384,22 +385,19 @@ export default function Pay({
                                     />
                                 ))}
                             </ul>
-                        </section>
+                        </SectionCard>
                     )}
 
-                    <section aria-labelledby="totals">
-                        <h2 id="totals" className="mb-3 text-base font-medium">
-                            Totals
-                        </h2>
+                    <SectionCard title="Totals" isFlush>
                         {rows.length === 0 ? (
-                            <p className="rounded-lg border border-dashed p-8 text-center font-medium">
+                            <p className="p-8 text-center font-medium">
                                 No approved hours this {period.type}
                             </p>
                         ) : (
-                            <div className="overflow-x-auto rounded-lg border">
+                            <div className="overflow-x-auto">
                                 <table className="w-full min-w-[52rem] tabular-nums">
                                     <thead>
-                                        <tr className="border-b text-right [&>th]:p-3 [&>th]:font-medium">
+                                        <tr className="border-b text-right [&>th]:px-5 [&>th]:py-3 [&>th]:font-medium">
                                             <th
                                                 scope="col"
                                                 className="text-left"
@@ -425,7 +423,7 @@ export default function Pay({
                                         {rows.map((row, position) => (
                                             <tr
                                                 key={position}
-                                                className="border-b text-right align-top [&>td]:p-3"
+                                                className="border-b text-right align-top [&>td]:px-5 [&>td]:py-3"
                                             >
                                                 <td className="text-left">
                                                     <span className="font-medium">
@@ -472,7 +470,7 @@ export default function Pay({
                                         ))}
                                     </tbody>
                                     <tfoot>
-                                        <tr className="text-right font-medium [&>*]:p-3">
+                                        <tr className="text-right font-medium [&>*]:px-5 [&>*]:py-3">
                                             <th
                                                 scope="row"
                                                 colSpan={isMonth ? 6 : 5}
@@ -488,20 +486,14 @@ export default function Pay({
                         )}
                         {!isMonth &&
                             rows.some(({ kind }) => kind !== 'hourly') && (
-                                <p className="mt-2 text-muted-foreground">
+                                <p className="border-t px-5 py-3 text-muted-foreground">
                                     A week doesn’t include monthly salaries.
                                 </p>
                             )}
-                    </section>
+                    </SectionCard>
 
-                    <section aria-labelledby="finalise">
-                        <h2
-                            id="finalise"
-                            className="mb-1 text-base font-medium"
-                        >
-                            Finalise payroll
-                        </h2>
-                        <p className="mb-3 text-muted-foreground">
+                    <SectionCard title="Finalise payroll">
+                        <p className="text-muted-foreground">
                             {finalisedOn
                                 ? `Finalised on ${formatDay(finalisedOn)}. Its kiosk photos are deleted.`
                                 : !hasEnded
@@ -519,7 +511,7 @@ export default function Pay({
                                 Finalise payroll
                             </Button>
                         )}
-                    </section>
+                    </SectionCard>
                 </div>
             </div>
 
@@ -603,8 +595,5 @@ export default function Pay({
 }
 
 Pay.layout = {
-    breadcrumbs: [
-        { title: 'Attendance', href: attendance() },
-        { title: 'Hours and pay', href: index() },
-    ],
+    breadcrumbs: [{ title: 'Hours and pay', href: index() }],
 };

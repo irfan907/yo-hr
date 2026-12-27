@@ -46,12 +46,6 @@ const setupItems: NavItem[] = [
     { title: 'Pay types', href: payTypes(), icon: Banknote },
 ];
 
-const settingsItem: NavItem = {
-    title: 'Settings',
-    href: edit(),
-    icon: Settings,
-};
-
 const testToolsItem: NavItem = {
     title: 'Test tools',
     href: testTools(),
@@ -59,7 +53,15 @@ const testToolsItem: NavItem = {
 };
 
 export function AppSidebar() {
-    const { hasTestTools } = usePage().props;
+    const { props, url } = usePage();
+    const { hasTestTools } = props;
+    const settingsItem: NavItem = {
+        title: 'Settings',
+        href: edit(),
+        icon: Settings,
+        // Its Profile and Password tabs have their own addresses.
+        isActive: url.startsWith('/admin/settings/'),
+    };
 
     return (
         <Sidebar collapsible="icon" variant="inset">

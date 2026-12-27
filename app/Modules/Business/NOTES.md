@@ -33,6 +33,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 - Currency list: app/Enums/Currency.php
 - Pages: resources/js/pages/business/settings.tsx, resources/js/pages/business/locations.tsx
 - Menu: resources/js/components/app-sidebar.tsx
+- Shared card layouts: section-card.tsx and summary-cards.tsx in resources/js/components
 - Light and dark switch: resources/js/components/appearance-menu.tsx
 - Owner's own email and password: app/Http/Controllers/Settings (from the starter kit)
 - Owner creation: routes/console.php
