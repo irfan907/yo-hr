@@ -33,6 +33,7 @@ type Manager = {
     name: string;
     email: string;
     can_manage_pay: boolean;
+    auto_approves_own_hours: boolean;
     /** Their own staff record, if they also work shifts. */
     staff_id: number | null;
     location_ids: number[];
@@ -218,6 +219,38 @@ function ManagerForm({
                         <InputError message={errors.staff_id} />
                     </div>
 
+                    <div className="flex items-start gap-3">
+                        <input
+                            type="hidden"
+                            name="auto_approves_own_hours"
+                            value="0"
+                        />
+                        <Checkbox
+                            id="auto_approves_own_hours"
+                            name="auto_approves_own_hours"
+                            value="1"
+                            className="mt-0.5"
+                            defaultChecked={manager?.auto_approves_own_hours}
+                            aria-describedby="own-hours-hint"
+                        />
+                        <div className="space-y-1">
+                            <Label htmlFor="auto_approves_own_hours">
+                                Approve their own hours automatically
+                            </Label>
+                            <p
+                                id="own-hours-hint"
+                                className="text-sm text-muted-foreground"
+                            >
+                                Only where a location’s automatic approval is
+                                on. Without this, their own hours always wait
+                                for someone else to approve them.
+                            </p>
+                            <InputError
+                                message={errors.auto_approves_own_hours}
+                            />
+                        </div>
+                    </div>
+
                     <DialogFooter>
                         <DialogClose asChild>
                             <Button type="button" variant="secondary">
@@ -329,6 +362,9 @@ export default function Managers({ managers, locations, staff }: Props) {
                                     </p>
                                     {manager.can_manage_pay && (
                                         <p>Can manage pay</p>
+                                    )}
+                                    {manager.auto_approves_own_hours && (
+                                        <p>Own hours approved automatically</p>
                                     )}
                                     <p className="text-muted-foreground">
                                         {manager.invite_status}

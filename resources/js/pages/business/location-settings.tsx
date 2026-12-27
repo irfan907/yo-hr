@@ -60,7 +60,7 @@ const attendanceSwitches = [
     {
         name: 'auto_approves_records',
         label: 'Approve records automatically',
-        hint: 'When someone clocks out of a planned shift and there is nothing to check. Clocking in early, within the time allowed above, is fine: hours still count from the planned start. Late or unplanned records wait for you. Records already waiting don’t change.',
+        hint: 'When someone clocks out of a planned shift and there is nothing to check. Clocking in early, within the time allowed above, is fine: hours still count from the planned start. Late or unplanned records wait for you. So do managers’ own hours, unless the owner allows it for them. Records already waiting don’t change.',
     },
     {
         name: 'takes_kiosk_photos',
