@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Casts\UtcDateTime;
+use App\Enums\ClockMethod;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Collection;
@@ -21,6 +22,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property bool|null $is_open true until the person clocks out, then null
  * @property CarbonImmutable $clocked_in_at
  * @property CarbonImmutable|null $clocked_out_at
+ * @property ClockMethod|null $clocked_in_with null on records from before this was kept
+ * @property ClockMethod|null $clocked_out_with
  * @property int|null $clock_in_distance_metres
  * @property int|null $clock_out_distance_metres
  * @property bool $is_clock_in_provisional sent as a request, waiting for the owner
@@ -35,7 +38,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Collection<int, AttendanceBreak> $breaks
  * @property-read Collection<int, AttendancePhoto> $photos
  */
-#[Fillable(['staff_id', 'location_id', 'shift_id', 'day', 'is_open', 'clocked_in_at', 'clocked_out_at', 'clock_in_distance_metres', 'clock_out_distance_metres', 'is_clock_in_provisional', 'is_clock_out_provisional', 'rejected_at', 'approved_at', 'counts_early_start', 'clock_out_reminded_at'])]
+#[Fillable(['staff_id', 'location_id', 'shift_id', 'day', 'is_open', 'clocked_in_at', 'clocked_out_at', 'clocked_in_with', 'clocked_out_with', 'clock_in_distance_metres', 'clock_out_distance_metres', 'is_clock_in_provisional', 'is_clock_out_provisional', 'rejected_at', 'approved_at', 'counts_early_start', 'clock_out_reminded_at'])]
 class AttendanceRecord extends Model
 {
     /** @var array<string, mixed> */
@@ -115,6 +118,8 @@ class AttendanceRecord extends Model
             'is_open' => 'boolean',
             'clocked_in_at' => UtcDateTime::class,
             'clocked_out_at' => UtcDateTime::class,
+            'clocked_in_with' => ClockMethod::class,
+            'clocked_out_with' => ClockMethod::class,
             'is_clock_in_provisional' => 'boolean',
             'is_clock_out_provisional' => 'boolean',
             'rejected_at' => UtcDateTime::class,

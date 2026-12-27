@@ -2,6 +2,7 @@
 
 namespace App\Modules\Attendance;
 
+use App\Enums\ClockMethod;
 use App\Enums\KioskAction;
 use App\Models\AttendancePhoto;
 use App\Models\Kiosk;
@@ -116,9 +117,9 @@ class KioskService
     /**
      * Does nothing if it was already done, so a double tap is safe.
      *
-     * @param  string  $photo  the JPEG itself
+     * @param  string|null  $photo  the JPEG itself, or null when photos are turned off
      */
-    public function clock(Kiosk $kiosk, Staff $staff, KioskAction $action, string $photo, bool $withoutShift): void
+    public function clock(Kiosk $kiosk, Staff $staff, KioskAction $action, ?string $photo, bool $withoutShift): void
     {
         // The tablet stays at its location, so that is where the person is.
         $position = [...$kiosk->location->only(['latitude', 'longitude']), 'accuracy' => 0.0];
@@ -127,15 +128,15 @@ class KioskService
             $before = $this->clockService->openRecord($staff);
 
             match ($action) {
-                KioskAction::ClockIn => $this->clockService->clockIn($staff, $position, $withoutShift),
-                KioskAction::ClockOut => $this->clockService->clockOut($staff, $position),
+                KioskAction::ClockIn => $this->clockService->clockIn($staff, $position, $withoutShift, ClockMethod::Kiosk),
+                KioskAction::ClockOut => $this->clockService->clockOut($staff, $position, ClockMethod::Kiosk),
                 KioskAction::StartBreak => $this->clockService->startBreak($staff),
                 KioskAction::EndBreak => $this->clockService->endBreak($staff),
             };
 
             $record = $action === KioskAction::ClockIn ? $this->clockService->openRecord($staff) : $before;
 
-            if (! $record || ($action === KioskAction::ClockIn && $record->is($before))) {
+            if ($photo === null || ! $record || ($action === KioskAction::ClockIn && $record->is($before))) {
                 return;
             }
 

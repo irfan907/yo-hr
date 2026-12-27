@@ -1,7 +1,9 @@
 <?php
 
+use App\Enums\ClockMethod;
 use App\Models\AttendancePhoto;
 use App\Models\AttendanceRecord;
+use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
 use App\Models\Kiosk;
 use App\Models\Location;
@@ -274,4 +276,21 @@ test('photos are deleted after 90 days even if payroll is never finalised', func
     expect(AttendancePhoto::query()->pluck('action')->map->value->all())->toBe(['clock_out'])
         ->and(Storage::disk('local')->allFiles())->toHaveCount(1)
         ->and(AttendanceRecord::sole()->clocked_out_at)->not->toBeNull();
+});
+
+test('with photos turned off, none is needed and none is kept', function () {
+    $sam = makeStaff();
+    makeShift($sam);
+    $pin = givePin($sam);
+    kiosk($pin)->assertJsonPath('needs_photo', true);
+
+    BusinessSetting::current()->fill(['takes_kiosk_photos' => false])->save();
+    kiosk($pin)->assertJsonPath('needs_photo', false);
+    kiosk($pin, 'clock_in', ['photo' => null])->assertOk()->assertJsonPath('situation', 'working');
+    // An older app still sends one.
+    kiosk($pin, 'start_break')->assertOk();
+
+    expect(AttendancePhoto::count())->toBe(0)
+        ->and(Storage::disk('local')->allFiles())->toBe([])
+        ->and(AttendanceRecord::sole()->clocked_in_with)->toBe(ClockMethod::Kiosk);
 });

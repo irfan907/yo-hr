@@ -2,6 +2,7 @@
 
 namespace App\Modules\Attendance;
 
+use App\Enums\ClockMethod;
 use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
 use App\Models\BusinessSetting;
@@ -16,10 +17,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Clocking in and out from the staff app. All times come from the server.
+ * The clocking rules, shared by every way of clocking in. All times come from the server.
  */
 class ClockService
 {
+    public function __construct(private RecordService $recordService) {}
+
     /** A phone this unsure of where it is can't pass or fail the check. */
     private const WORST_ACCURACY_METRES = 100;
 
@@ -32,9 +35,9 @@ class ClockService
      *
      * @param  array{latitude: float, longitude: float, accuracy: float}  $position
      */
-    public function clockIn(Staff $staff, array $position, bool $withoutShift): void
+    public function clockIn(Staff $staff, array $position, bool $withoutShift, ClockMethod $method): void
     {
-        $this->startRecord($staff, $position, $withoutShift, null, isProvisional: false);
+        $this->startRecord($staff, $position, $withoutShift, null, $method, isProvisional: false);
     }
 
     /**
@@ -45,7 +48,7 @@ class ClockService
      */
     public function clockInProvisionally(Staff $staff, ?array $position, bool $withoutShift, ?int $locationId): ?AttendanceRecord
     {
-        return $this->startRecord($staff, $position, $withoutShift, $locationId, isProvisional: true);
+        return $this->startRecord($staff, $position, $withoutShift, $locationId, ClockMethod::App, isProvisional: true);
     }
 
     /**
@@ -53,13 +56,19 @@ class ClockService
      *
      * @param  array{latitude: float, longitude: float, accuracy: float}  $position
      */
-    public function clockOut(Staff $staff, array $position): void
+    public function clockOut(Staff $staff, array $position, ClockMethod $method): void
     {
         $record = $this->openRecord($staff);
 
         if ($record) {
             $this->checkPosition($record->location, $position);
-            $this->finishRecord($record, $position, isProvisional: false);
+            DB::transaction(function () use ($record, $position, $method) {
+                $this->finishRecord($record, $position, $method, isProvisional: false);
+
+                if (BusinessSetting::current()->auto_approves_records) {
+                    $this->recordService->approveIfNothingToCheck($record->refresh());
+                }
+            });
         }
     }
 
@@ -72,7 +81,7 @@ class ClockService
         $record = $this->openRecord($staff);
 
         if ($record) {
-            $this->finishRecord($record, $position, isProvisional: true);
+            $this->finishRecord($record, $position, ClockMethod::App, isProvisional: true);
         }
 
         return $record;
@@ -133,7 +142,7 @@ class ClockService
     /**
      * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
      */
-    private function startRecord(Staff $staff, ?array $position, bool $withoutShift, ?int $locationId, bool $isProvisional): ?AttendanceRecord
+    private function startRecord(Staff $staff, ?array $position, bool $withoutShift, ?int $locationId, ClockMethod $method, bool $isProvisional): ?AttendanceRecord
     {
         $forgotten = $this->openRecord($staff);
 
@@ -162,7 +171,7 @@ class ClockService
         }
 
         try {
-            return DB::transaction(function () use ($staff, $forgotten, $shift, $location, $position, $isProvisional) {
+            return DB::transaction(function () use ($staff, $forgotten, $shift, $location, $position, $method, $isProvisional) {
                 // It keeps its missing clock-out, for the owner to correct.
                 $forgotten?->breaks()->update(['is_open' => null]);
                 $forgotten?->update(['is_open' => null]);
@@ -174,6 +183,7 @@ class ClockService
                     'day' => $shift->day ?? today(),
                     'is_open' => true,
                     'clocked_in_at' => now(),
+                    'clocked_in_with' => $method,
                     'clock_in_distance_metres' => $this->distance($location, $position),
                     'is_clock_in_provisional' => $isProvisional,
                 ]);
@@ -187,13 +197,14 @@ class ClockService
     /**
      * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
      */
-    private function finishRecord(AttendanceRecord $record, ?array $position, bool $isProvisional): void
+    private function finishRecord(AttendanceRecord $record, ?array $position, ClockMethod $method, bool $isProvisional): void
     {
-        DB::transaction(function () use ($record, $position, $isProvisional) {
+        DB::transaction(function () use ($record, $position, $method, $isProvisional) {
             $this->endBreak($record->staff);
             $record->update([
                 'is_open' => null,
                 'clocked_out_at' => now(),
+                'clocked_out_with' => $method,
                 'clock_out_distance_metres' => $this->distance($record->location, $position),
                 'is_clock_out_provisional' => $isProvisional,
             ]);

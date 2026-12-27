@@ -5,6 +5,7 @@ namespace App\Modules\Attendance;
 use App\Enums\KioskAction;
 use App\Http\Controllers\Controller;
 use App\Models\AttendancePhoto;
+use App\Models\BusinessSetting;
 use App\Models\Staff;
 use Illuminate\Container\Attributes\CurrentUser;
 use Illuminate\Http\JsonResponse;
@@ -62,13 +63,17 @@ class KioskController extends Controller
     {
         $kiosk = $this->kioskService->find($account);
         $staff = $this->kioskService->findStaff($account, $this->validatePin($request));
+        $needsPhoto = BusinessSetting::current()->takes_kiosk_photos;
         $validated = $request->validate([
             'action' => ['required', Rule::enum(KioskAction::class)],
             'without_shift' => ['boolean'],
-            'photo' => ['required', 'string', 'max:3000000'],
+            // Older apps always send one. It isn't kept while photos are turned off.
+            'photo' => $needsPhoto ? ['required', 'string', 'max:3000000'] : ['exclude'],
         ], ['photo.*' => 'The photo didn’t work. Try again.']);
 
-        $this->kioskService->clock($kiosk, $staff, KioskAction::from($validated['action']), $this->decodePhoto($validated['photo']), $request->boolean('without_shift'));
+        $photo = $needsPhoto ? $this->decodePhoto($validated['photo']) : null;
+
+        $this->kioskService->clock($kiosk, $staff, KioskAction::from($validated['action']), $photo, $request->boolean('without_shift'));
 
         return $this->describe($staff);
     }
@@ -106,6 +111,6 @@ class KioskController extends Controller
 
     private function describe(Staff $staff): JsonResponse
     {
-        return response()->json(['name' => $staff->name, ...$this->clockService->home($staff)]);
+        return response()->json(['name' => $staff->name, 'needs_photo' => BusinessSetting::current()->takes_kiosk_photos, ...$this->clockService->home($staff)]);
     }
 }

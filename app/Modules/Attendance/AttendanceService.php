@@ -240,6 +240,8 @@ class AttendanceService
         return [
             'record' => [
                 ...$this->describe($record),
+                'clocked_in_with' => $record->clocked_in_with?->label(),
+                'clocked_out_with' => $record->clocked_out_with?->label(),
                 'clocked_in_input' => $record->clocked_in_at->format('Y-m-d\TH:i'),
                 'clocked_out_input' => $record->clocked_out_at?->format('Y-m-d\TH:i'),
                 'break_inputs' => $record->breaks->map(fn (AttendanceBreak $break) => [
@@ -276,6 +278,7 @@ class AttendanceService
                 'record rejected' => 'Rejected',
                 'early start answered' => ($log->new_values['counts_early_start'] ?? false) ? 'Early start counted' : 'Early start not counted',
                 'record approved' => 'Approved',
+                'record approved automatically' => 'Approved automatically',
                 'record reopened' => 'Reopened',
                 default => $log->action,
             },

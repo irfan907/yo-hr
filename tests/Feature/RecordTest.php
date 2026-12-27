@@ -1,6 +1,8 @@
 <?php
 
+use App\Enums\ClockMethod;
 use App\Models\AttendanceRecord;
+use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
 use App\Models\User;
 use App\Modules\Pay\PayService;
@@ -159,4 +161,96 @@ test('my hours shows corrections and answers, but never pay or other people', fu
         ->assertJsonPath('records.0.corrections.0.changes.0.old', 'Tue 29 Dec, 5:00pm')
         ->assertJsonPath('records.0.corrections.0.reason', 'Checked with Sam');
     expect($response->content())->not->toContain('pence')->not->toContain('rate');
+});
+
+/** Sam works a 9 to 5 shift with a half-hour break, clocking in the app. */
+function workShift(string $in = '09:00', string $out = '17:00', bool $takesBreak = true): AttendanceRecord
+{
+    $sam = test()->sam;
+    makeShift($sam);
+    test()->travelTo("2026-12-29 {$in}");
+    clock('clock-in', $sam)->assertOk();
+
+    if ($takesBreak) {
+        test()->travelTo('2026-12-29 12:00');
+        clock('break/start', $sam)->assertOk();
+        test()->travelTo('2026-12-29 12:30');
+        clock('break/end', $sam)->assertOk();
+    }
+
+    test()->travelTo("2026-12-29 {$out}");
+    clock('clock-out', $sam)->assertOk();
+
+    return AttendanceRecord::sole();
+}
+
+function turnOnAutoApproval(): void
+{
+    BusinessSetting::current()->fill(['auto_approves_records' => true])->save();
+}
+
+test('a finished record with nothing to check is approved automatically when that is on', function () {
+    turnOnAutoApproval();
+    $record = workShift('09:04', '17:10');
+
+    expect($record->approved_at)->not->toBeNull()
+        ->and($record->clocked_in_with)->toBe(ClockMethod::App)
+        ->and($record->clocked_out_with)->toBe(ClockMethod::App);
+
+    $this->actingAs($this->owner, 'web')->get(route('records.show', $record))->assertInertia(fn (Assert $page) => $page
+        ->where('record.status.value', 'approved')
+        ->where('record.clocked_in_with', 'Staff app')
+        ->where('history.0.action', 'Approved automatically'));
+
+    // The owner can still reopen it, and it then waits for the owner.
+    $this->put(route('records.reopen', $record), ['reason' => 'Wrong break'])->assertSessionHasNoErrors();
+    expect($record->refresh()->approved_at)->toBeNull();
+});
+
+test('records wait for the owner while automatic approval is off', function () {
+    expect(workShift()->approved_at)->toBeNull();
+});
+
+test('automatic approval leaves anything to check for the owner', function (string $in, string $out, bool $takesBreak) {
+    turnOnAutoApproval();
+
+    expect(workShift($in, $out, $takesBreak)->approved_at)->toBeNull();
+})->with([
+    'early' => ['08:59', '17:00', true],
+    'late' => ['09:06', '17:00', true],
+    'left early' => ['09:00', '16:59', true],
+    'finished late' => ['09:00', '17:16', true],
+    'no break' => ['09:00', '17:00', false],
+]);
+
+test('automatic approval leaves unplanned work, location requests and waiting requests for the owner', function () {
+    turnOnAutoApproval();
+    clock('clock-in', $this->sam, changes: ['without_shift' => true])->assertOk();
+    $this->travelTo('2026-12-30 15:00');
+    clock('clock-out', $this->sam)->assertOk();
+
+    $priya = makeStaff('Priya Patel');
+    makeShift($priya, '2026-12-31 09:00', '2026-12-31 17:00', ['planned_break_minutes' => 0]);
+    $this->travelTo('2026-12-31 09:00');
+    clock('clock-in', $priya)->assertOk();
+    $this->postJson('/api/requests', ['type' => 'other', 'day' => '2026-12-31', 'message' => 'Can you check today?'])->assertSuccessful();
+    $this->travelTo('2026-12-31 17:00');
+    clock('clock-out', $priya)->assertOk();
+
+    $casey = makeStaff('Casey Brown');
+    makeShift($casey, '2027-01-04 09:00', '2027-01-04 17:00', ['planned_break_minutes' => 0]);
+    $this->travelTo('2027-01-04 09:00');
+    clock('clock-in', $casey)->assertOk();
+    $this->travelTo('2027-01-04 17:00');
+    $this->postJson('/api/requests/location', ['action' => 'clock-out'])->assertSuccessful();
+
+    expect(AttendanceRecord::whereNotNull('clocked_out_at')->count())->toBe(3)
+        ->and(AttendanceRecord::whereNotNull('approved_at')->count())->toBe(0);
+});
+
+test('a time the owner enters is marked as theirs', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:12', '2026-12-29 17:00', changes: ['clocked_in_with' => ClockMethod::App, 'clocked_out_with' => ClockMethod::Kiosk]);
+    $this->put(route('records.update', $record), times())->assertSessionHasNoErrors();
+
+    expect($record->refresh()->clocked_in_with)->toBe(ClockMethod::Owner)->and($record->clocked_out_with)->toBe(ClockMethod::Kiosk);
 });
