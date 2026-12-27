@@ -40,7 +40,7 @@ The owner and managers set up pay types and staff records, assign people to loca
 - They can't add themselves as staff, because they would be choosing their own pay.
 - An email already on the staff list is refused, and only the owner can add that person to another location.
 - Details, invites and PINs are the same everywhere. So a manager can change them only when they manage every location the person has, and never on their own record.
-- They can take someone shared off their own location, unless it is that person's only one or there are future shifts there.
+- They can take someone shared off their own location, unless it is that person's only one, there are future shifts there or they are clocked in there.
 - They can't change the amounts of a pay type they are on, now or before.
 
 ## App routes
@@ -76,7 +76,7 @@ With a staff token: `GET /api/me`, `POST /api/logout`
 ## Works with
 
 - Business: staff are assigned to locations.
-- Rota: deactivating someone lists their future shifts, then removes them. A location can't be taken off someone with future shifts there.
+- Rota: deactivating someone lists their future shifts, then removes them. A location can't be taken off someone with future shifts there, or who is clocked in there.
 - Attendance (step 7) must block deactivating someone who is clocked in.
 - `ChangeLog::record()` is the one shared log. Every module uses it. `location_id` is set only for what the location's History page shows: the location, its rota and finalised payrolls. Pay is left out.
 

@@ -10,6 +10,7 @@ use App\Models\Shift;
 use App\Models\Staff;
 use App\Notifications\StaffAlert;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -317,14 +318,30 @@ class RotaService
      *
      * @return Collection<int, Shift>
      */
-    public function futureShifts(?Staff $staff = null, ?Location $location = null): Collection
+    public function futureShifts(Staff $staff, ?Location $location = null): Collection
     {
         return Shift::query()
+            ->where('staff_id', $staff->id)
             ->where('starts_at', '>', now()->utc())
             ->whereDoesntHave('attendanceRecord')
-            ->when($staff, fn ($query) => $query->where('staff_id', $staff?->id))
             ->when($location, fn ($query) => $query->where('location_id', $location?->id))
             ->with(['staff', 'location'])
+            ->orderBy('starts_at')
+            ->get();
+    }
+
+    /**
+     * Shifts someone could still work at a location: future ones, and published ones running now with no clock-in.
+     *
+     * @return Collection<int, Shift>
+     */
+    public function shiftsToCome(Location $location): Collection
+    {
+        return $location->shifts()
+            ->where('ends_at', '>', now()->utc())
+            ->where(fn (Builder $query) => $query->whereNotNull('published_at')->orWhere('starts_at', '>', now()->utc()))
+            ->whereDoesntHave('attendanceRecord')
+            ->with('staff')
             ->orderBy('starts_at')
             ->get();
     }

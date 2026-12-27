@@ -56,7 +56,7 @@ The owner signs in to the admin panel and sets the brand, the work locations and
 
 ## Works with
 
-- Rota: a location with future shifts can't be deactivated, and the message lists them. Nor can one with someone clocked in.
+- Rota: a location with future shifts, or a published one running now that nobody has clocked in to, can't be deactivated, and the message lists them. Nor can one with someone clocked in.
 - Staff are assigned to locations.
 - Rota and Attendance work inside one location and read its settings.
 - The staff app reads the brand name, logo and colour.

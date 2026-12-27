@@ -556,3 +556,12 @@ test('changing the email of a manager’s staff record keeps it theirs', functio
 
     expect($manager->refresh()->ownStaffId())->toBe($staff->id);
 });
+
+test('the staff list doesn’t show who also works at a location someone doesn’t manage', function () {
+    makeStaff(payType: [makePayType(location: $this->high), makePayType(location: $this->station)]);
+    $listFor = fn (Location $location) => $this->get(route('staff.index', ['location' => $location->id]));
+    $this->actingAs(managerOf($this->high));
+
+    $listFor($this->high)->assertInertia(fn (Assert $page) => $page->has('staff', 1));
+    $listFor($this->station)->assertInertia(fn (Assert $page) => $page->has('staff', 0));
+});

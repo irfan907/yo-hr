@@ -215,7 +215,7 @@ test('a location with future shifts cannot be deactivated', function () {
     $this->post(route('shifts.store'), shiftInput($staff));
 
     $this->patch(route('locations.status', $location), ['is_active' => '0'])
-        ->assertSessionHasErrors(['is_active' => 'Move or remove these future shifts first: Sam Shaw on Tue 29 Dec.']);
+        ->assertSessionHasErrors(['is_active' => 'Move or remove these shifts first: Sam Shaw on Tue 29 Dec.']);
     expect($location->refresh()->is_active)->toBeTrue();
 });
 
