@@ -5,88 +5,77 @@ namespace App\Modules\Attendance;
 use App\Enums\KioskAction;
 use App\Http\Controllers\Controller;
 use App\Models\AttendancePhoto;
-use App\Models\Kiosk;
-use App\Models\Location;
 use App\Models\Staff;
+use Illuminate\Container\Attributes\CurrentUser;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
-use Inertia\Inertia;
-use Inertia\Response;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * The shared tablet's page, and setting it up. Nobody is signed in on a kiosk: every request sends the PIN.
+ * Kiosk mode in the staff app. The tablet stays signed in as the person who turned it on ($account),
+ * and every request also sends the PIN of whoever is standing at it.
  */
 class KioskController extends Controller
 {
-    private const COOKIE = 'kiosk';
-
     public function __construct(private KioskService $kioskService, private ClockService $clockService) {}
 
     /**
-     * Turn the device the owner is using into a kiosk, and sign them out of it.
+     * Whether this person can turn kiosk mode on, and where.
      */
-    public function store(Request $request, Location $location): RedirectResponse
+    public function show(#[CurrentUser('staff')] Staff $account): JsonResponse
     {
-        $token = $this->kioskService->setUp($location);
-
-        Auth::guard('web')->logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
-
-        return to_route('kiosk.show')->withCookie(Cookie::forever(self::COOKIE, $token));
+        return response()->json([
+            'can_use' => $account->can_use_kiosk_mode,
+            'locations' => $account->can_use_kiosk_mode ? $this->kioskService->locations($account)->map->only(['id', 'name'])->values() : [],
+        ]);
     }
 
-    public function destroy(Kiosk $kiosk): RedirectResponse
+    public function turnOn(Request $request, #[CurrentUser('staff')] Staff $account): JsonResponse
     {
-        $kiosk->delete();
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Kiosk removed.']);
+        $locationId = $request->validate(['location_id' => ['required', 'integer']], ['location_id.required' => 'Choose a location.'])['location_id'];
+        $kiosk = $this->kioskService->turnOn($account, (int) $locationId);
 
-        return to_route('locations.index');
+        return response()->json(['location' => $kiosk->location->name]);
     }
 
-    public function show(Request $request): Response
+    public function turnOff(Request $request, #[CurrentUser('staff')] Staff $account): JsonResponse
     {
-        $token = $request->cookie(self::COOKIE);
-        $kiosk = $this->kioskService->find($token);
+        $this->kioskService->turnOff($account, $this->validatePin($request));
 
-        if ($kiosk && is_string($token)) {
-            // Browsers drop old cookies, so start its time again.
-            Cookie::queue(Cookie::forever(self::COOKIE, $token));
-        }
-
-        return Inertia::render('kiosk', ['location' => $kiosk?->location->name]);
+        return response()->json(status: 204);
     }
 
     /**
      * Who the PIN belongs to and what they can do now.
      */
-    public function checkPin(Request $request): JsonResponse
+    public function checkPin(Request $request, #[CurrentUser('staff')] Staff $account): JsonResponse
     {
-        [, $staff] = $this->identify($request);
+        $this->kioskService->find($account);
 
-        return $this->describe($staff);
+        return $this->describe($this->kioskService->findStaff($account, $this->validatePin($request)));
     }
 
-    public function clock(Request $request): JsonResponse
+    public function clock(Request $request, #[CurrentUser('staff')] Staff $account): JsonResponse
     {
-        [$kiosk, $staff] = $this->identify($request);
+        $kiosk = $this->kioskService->find($account);
+        $staff = $this->kioskService->findStaff($account, $this->validatePin($request));
         $validated = $request->validate([
             'action' => ['required', Rule::enum(KioskAction::class)],
             'without_shift' => ['boolean'],
-            'photo' => ['required', 'file', 'mimetypes:image/jpeg', 'max:2048'],
+            'photo' => ['required', 'string', 'max:3000000'],
         ], ['photo.*' => 'The photo didn’t work. Try again.']);
 
-        $this->kioskService->clock($kiosk, $staff, KioskAction::from($validated['action']), $validated['photo'], $request->boolean('without_shift'));
+        $this->kioskService->clock($kiosk, $staff, KioskAction::from($validated['action']), $this->decodePhoto($validated['photo']), $request->boolean('without_shift'));
 
         return $this->describe($staff);
     }
 
+    /**
+     * For the owner, in the admin panel.
+     */
     public function photo(AttendancePhoto $photo): StreamedResponse
     {
         abort_unless(Storage::disk(AttendancePhoto::DISK)->exists($photo->path), 404);
@@ -95,15 +84,24 @@ class KioskController extends Controller
         return Storage::disk(AttendancePhoto::DISK)->response($photo->path, headers: ['Cache-Control' => 'no-store, private']);
     }
 
-    /**
-     * @return array{Kiosk, Staff}
-     */
-    private function identify(Request $request): array
+    private function validatePin(Request $request): string
     {
-        $kiosk = $this->kioskService->find($request->cookie(self::COOKIE)) ?? abort(403, 'This device is not a kiosk.');
-        $pin = $request->validate(['pin' => ['required', 'string', 'max:10']])['pin'];
+        return $request->validate(['pin' => ['required', 'string', 'max:10']])['pin'];
+    }
 
-        return [$kiosk, $this->kioskService->findStaff($kiosk, $pin)];
+    /**
+     * The app sends the photo as base64 text.
+     */
+    private function decodePhoto(string $photo): string
+    {
+        $contents = base64_decode($photo, true) ?: '';
+        $details = @getimagesizefromstring($contents);
+
+        if (! $details || $details['mime'] !== 'image/jpeg') {
+            throw ValidationException::withMessages(['photo' => 'The photo didn’t work. Try again.']);
+        }
+
+        return $contents;
     }
 
     private function describe(Staff $staff): JsonResponse

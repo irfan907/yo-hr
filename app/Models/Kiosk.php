@@ -4,7 +4,6 @@ namespace App\Models;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
-use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -13,12 +12,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * @property int $id
  * @property int $location_id
- * @property string $token_hash
+ * @property int $personal_access_token_id
  * @property CarbonImmutable $created_at
  * @property-read Location $location
  */
-#[Fillable(['location_id', 'token_hash'])]
-#[Hidden(['token_hash'])]
+#[Fillable(['location_id', 'personal_access_token_id'])]
 class Kiosk extends Model
 {
     /**

@@ -2,6 +2,7 @@
 
 use App\Modules\Attendance\ClockAppController;
 use App\Modules\Attendance\HoursAppController;
+use App\Modules\Attendance\KioskController;
 use App\Modules\Attendance\RequestAppController;
 use App\Modules\Rota\RotaAppController;
 use App\Modules\Staff\StaffAppController;
@@ -33,4 +34,13 @@ Route::middleware('auth:staff')->group(function () {
     Route::post('requests', [RequestAppController::class, 'store']);
     Route::post('requests/location', [RequestAppController::class, 'storeLocation']);
     Route::get('rota', [RotaAppController::class, 'index']);
+
+    // Kiosk mode: a tablet signed in as someone with permission, used by everyone with their PIN.
+    Route::middleware('throttle:120,1')->group(function () {
+        Route::get('kiosk', [KioskController::class, 'show']);
+        Route::post('kiosk/on', [KioskController::class, 'turnOn']);
+        Route::post('kiosk/off', [KioskController::class, 'turnOff']);
+        Route::post('kiosk/pin', [KioskController::class, 'checkPin']);
+        Route::post('kiosk/clock', [KioskController::class, 'clock']);
+    });
 });

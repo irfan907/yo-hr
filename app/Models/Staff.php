@@ -27,7 +27,8 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string|null $password
  * @property CarbonImmutable|null $invite_expires_at
  * @property CarbonImmutable|null $joined_at
- * @property string|null $kiosk_pin_hash null if they can't use a kiosk
+ * @property string|null $kiosk_pin_hash null if they can't clock in on a kiosk
+ * @property bool $can_use_kiosk_mode whether they can turn a tablet into a kiosk
  * @property-read Collection<int, Location> $locations
  * @property-read Collection<int, PayRate> $payRates
  */
@@ -40,7 +41,7 @@ class Staff extends Authenticatable
     protected $table = 'staff';
 
     /** @var array<string, mixed> */
-    protected $attributes = ['is_active' => true];
+    protected $attributes = ['is_active' => true, 'can_use_kiosk_mode' => false];
 
     /**
      * @return BelongsToMany<Location, $this>
@@ -91,6 +92,7 @@ class Staff extends Authenticatable
             'start_date' => 'immutable_date:Y-m-d',
             'left_on' => 'immutable_date:Y-m-d',
             'is_active' => 'boolean',
+            'can_use_kiosk_mode' => 'boolean',
             'invite_expires_at' => 'immutable_datetime',
             'joined_at' => 'immutable_datetime',
         ];

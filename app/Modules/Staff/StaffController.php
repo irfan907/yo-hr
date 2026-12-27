@@ -88,6 +88,7 @@ class StaffController extends Controller
                 'start_date' => $staff->start_date->toDateString(),
                 'left_on' => $staff->left_on?->toDateString(),
                 'invite_status' => $staff->inviteStatus()->value,
+                'can_use_kiosk_mode' => $staff->can_use_kiosk_mode,
                 'has_kiosk_pin' => $staff->kiosk_pin_hash !== null,
                 'location_ids' => $staff->locations->pluck('id'),
                 'current_pay_id' => $staff->payRateOn(today())?->id,
@@ -150,6 +151,15 @@ class StaffController extends Controller
     {
         $this->loginService->removePin($staff);
         Inertia::flash('toast', ['type' => 'success', 'message' => 'PIN removed.']);
+
+        return to_route('staff.edit', $staff);
+    }
+
+    public function updateKioskMode(Request $request, Staff $staff): RedirectResponse
+    {
+        $isAllowed = $request->validate(['can_use_kiosk_mode' => ['required', 'boolean']])['can_use_kiosk_mode'];
+        $this->loginService->setKioskMode($staff, (bool) $isAllowed);
+        Inertia::flash('toast', ['type' => 'success', 'message' => $isAllowed ? 'Kiosk mode allowed.' : 'Kiosk mode not allowed. Any tablet they left in it is signed out.']);
 
         return to_route('staff.edit', $staff);
     }

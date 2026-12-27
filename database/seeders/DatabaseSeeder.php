@@ -82,6 +82,7 @@ class DatabaseSeeder extends Seeder
 
             $this->addLocations();
             $staff = $this->addStaff();
+            $this->loginService->setKioskMode($staff['Morgan Miles'], true);
             $this->addRota($staff);
             $this->addAttendance();
             $this->addThingsToCheck($staff);

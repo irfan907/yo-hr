@@ -6,7 +6,6 @@ import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ClipboardEvent } from 'react';
-import KioskController from '@/actions/App/Modules/Attendance/KioskController';
 import LocationsController from '@/actions/App/Modules/Business/LocationsController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
@@ -23,7 +22,6 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { formatDay } from '@/lib/format';
 import { index } from '@/routes/locations';
 
 type Location = {
@@ -34,7 +32,6 @@ type Location = {
     longitude: number;
     clock_in_distance_metres: number;
     is_active: boolean;
-    kiosks: { id: number; set_up_on: string }[];
 };
 
 // Where the map opens before a point is chosen: the whole UK.
@@ -304,7 +301,6 @@ export default function Locations({ locations }: { locations: Location[] }) {
     // 'new' is the add form; a location is being edited.
     const [editing, setEditing] = useState<Location | 'new' | null>(null);
     const [deactivating, setDeactivating] = useState<Location | null>(null);
-    const [kioskFor, setKioskFor] = useState<Location | null>(null);
 
     return (
         <>
@@ -356,41 +352,8 @@ export default function Locations({ locations }: { locations: Location[] }) {
                                         {location.clock_in_distance_metres}{' '}
                                         metres
                                     </p>
-                                    {location.kiosks.map((kiosk) => (
-                                        <Form
-                                            key={kiosk.id}
-                                            {...KioskController.destroy.form(
-                                                kiosk.id,
-                                            )}
-                                            options={{ preserveScroll: true }}
-                                            className="flex items-center gap-2 text-sm"
-                                        >
-                                            Kiosk set up{' '}
-                                            {formatDay(kiosk.set_up_on)}
-                                            <Button
-                                                variant="link"
-                                                size="sm"
-                                                className="h-auto p-0"
-                                                aria-label={`Remove the kiosk at ${location.name}`}
-                                            >
-                                                Remove
-                                            </Button>
-                                        </Form>
-                                    ))}
                                 </div>
                                 <div className="flex flex-wrap gap-2">
-                                    {location.is_active && (
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            aria-label={`Use this device as a kiosk at ${location.name}`}
-                                            onClick={() =>
-                                                setKioskFor(location)
-                                            }
-                                        >
-                                            Use as kiosk
-                                        </Button>
-                                    )}
                                     <Button
                                         variant="outline"
                                         size="sm"
@@ -506,50 +469,6 @@ export default function Locations({ locations }: { locations: Location[] }) {
                                         </DialogClose>
                                         <Button disabled={processing}>
                                             Deactivate
-                                        </Button>
-                                    </DialogFooter>
-                                </>
-                            )}
-                        </Form>
-                    )}
-                </DialogContent>
-            </Dialog>
-
-            <Dialog
-                open={kioskFor !== null}
-                onOpenChange={(open) => !open && setKioskFor(null)}
-            >
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>
-                            Use this device as a kiosk at {kioskFor?.name}?
-                        </DialogTitle>
-                        <DialogDescription>
-                            Do this on the work tablet. Staff can then clock in
-                            on it with a PIN, which you create on their staff
-                            page. You’ll be signed out here, so don’t let the
-                            browser save your password.
-                        </DialogDescription>
-                    </DialogHeader>
-                    {kioskFor && (
-                        <Form {...KioskController.store.form(kioskFor.id)}>
-                            {({ processing, errors }) => (
-                                <>
-                                    <InputError
-                                        message={errors.kiosk}
-                                        className="mb-4"
-                                    />
-                                    <DialogFooter>
-                                        <DialogClose asChild>
-                                            <Button
-                                                type="button"
-                                                variant="secondary"
-                                            >
-                                                Cancel
-                                            </Button>
-                                        </DialogClose>
-                                        <Button disabled={processing}>
-                                            Use as kiosk
                                         </Button>
                                     </DialogFooter>
                                 </>

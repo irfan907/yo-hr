@@ -10,7 +10,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 2. One `business_settings` row holds everything. Until it is saved, `BusinessSetting::current()` returns the starting values.
 3. The brand name and logo are shared with every admin page, including login, by `HandleInertiaRequests`.
 4. The sun or moon button at the top right of every admin page switches between light, dark and same as the device. The choice is kept in that browser, not in the database.
-5. Every admin page, including login, is under `/admin`, and `/` goes there. Pages staff open from an email are outside it, because the staff app reads the invite link. So is `/kiosk`.
+5. Every admin page, including login, is under `/admin`, and `/` goes there. Pages staff open from an email are outside it, because the staff app reads the invite link.
 
 ## Rules
 
@@ -25,7 +25,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 ## Files
 
 - BusinessSettingsController.php: the brand and attendance settings screen
-- LocationsController.php: the locations screen, which also lists kiosks (rules in Attendance)
+- LocationsController.php: the locations screen
 - BackupService.php: backs up and restores, used by the commands in app/Console/Commands
 - TestTools.php, TestToolsController.php: pretend another time or place on a test copy
 - Models: BusinessSetting, Location

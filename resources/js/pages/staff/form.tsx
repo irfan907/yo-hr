@@ -56,6 +56,7 @@ type StaffMember = {
     left_on: string | null;
     invite_status: string;
     is_active: boolean;
+    can_use_kiosk_mode: boolean;
     has_kiosk_pin: boolean;
     location_ids: number[];
     current_pay_id: number | null;
@@ -343,8 +344,8 @@ function AppInvite({ staff }: { staff: StaffMember }) {
     );
 }
 
-/** Having a PIN is what lets someone use a kiosk. */
-function KioskPin({ staff }: { staff: StaffMember }) {
+/** A PIN lets someone clock in on a tablet in kiosk mode. Turning a tablet into one needs the permission too. */
+function Kiosk({ staff }: { staff: StaffMember }) {
     const [pin, setPin] = useState<string | null>(null);
     const [isSaving, setIsSaving] = useState(false);
     const options = {
@@ -369,6 +370,13 @@ function KioskPin({ staff }: { staff: StaffMember }) {
             ...options,
             onSuccess: () => setPin(null),
         });
+
+    const allowKioskMode = (isAllowed: boolean) =>
+        router.put(
+            StaffController.updateKioskMode(staff.id).url,
+            { can_use_kiosk_mode: isAllowed },
+            options,
+        );
 
     return (
         <section className="space-y-4">
@@ -414,6 +422,31 @@ function KioskPin({ staff }: { staff: StaffMember }) {
                     </span>
                 </p>
             )}
+            <div className="flex items-start gap-3">
+                <Checkbox
+                    id="can_use_kiosk_mode"
+                    className="mt-0.5"
+                    checked={staff.can_use_kiosk_mode}
+                    disabled={isSaving}
+                    onCheckedChange={(checked) =>
+                        allowKioskMode(checked === true)
+                    }
+                />
+                <div className="space-y-1">
+                    <Label htmlFor="can_use_kiosk_mode">
+                        Can use kiosk mode
+                    </Label>
+                    <p className="text-sm text-muted-foreground">
+                        In the staff app on a work tablet, they can turn on
+                        kiosk mode for everyone to clock in with a PIN. Only
+                        their own PIN turns it off
+                        {staff.has_kiosk_pin
+                            ? '.'
+                            : ', so create one first.'}{' '}
+                        Untick this to sign their kiosk tablets out.
+                    </p>
+                </div>
+            </div>
         </section>
     );
 }
@@ -572,7 +605,7 @@ export default function StaffForm({
                 </Form>
 
                 {staff && <AppInvite staff={staff} />}
-                {staff?.is_active && <KioskPin staff={staff} />}
+                {staff?.is_active && <Kiosk staff={staff} />}
 
                 {staff && (
                     <PayHistory
