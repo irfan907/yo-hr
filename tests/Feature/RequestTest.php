@@ -3,6 +3,7 @@
 use App\Enums\RequestStatus;
 use App\Models\AttendanceRecord;
 use App\Models\ChangeLog;
+use App\Models\Location;
 use App\Models\Staff;
 use App\Models\StaffRequest;
 use App\Models\User;
@@ -31,7 +32,7 @@ test('a forgotten clock-out can be accepted', function () {
     $record = makeRecord(makeShift($this->sam), '2026-12-29 09:00', null);
     sendRequest($this->sam)->assertOk()->assertJsonPath('requests.0.status.label', 'Waiting');
 
-    $this->actingAs(User::factory()->create())->get(route('home'))->assertInertia(fn (Assert $page) => $page
+    $this->actingAs(User::factory()->create())->get(route('attendance.today'))->assertInertia(fn (Assert $page) => $page
         ->has('requests', 1)->where('requests.0.staff', 'Sam Shaw')->where('requests.0.record.id', $record->id));
 
     answerRequest('accept', '17:05', 'Thanks')->assertSessionHasNoErrors();
@@ -97,7 +98,7 @@ test('after a failed location check the person can carry on with their shift', f
 
     $this->travelTo('2026-12-29 17:00');
     clock('clock-out', $this->sam)->assertOk()->assertJsonPath('situation', 'finished');
-    expect(array_column($this->actingAs(User::factory()->create())->get(route('home'))->inertiaProps('toCheck.0.flags'), 'value'))->toContain('location_not_confirmed');
+    expect(array_column($this->actingAs(User::factory()->create())->get(route('attendance.today'))->inertiaProps('toCheck.0.flags'), 'value'))->toContain('location_not_confirmed');
 
     answerRequest('accept', '09:00');
     expect(AttendanceRecord::sole()->is_clock_in_provisional)->toBeFalse()->and(StaffRequest::sole()->status)->toBe(RequestStatus::Accepted);
@@ -160,4 +161,54 @@ test('a location request can name another of their locations than the shift’s'
 
     $this->actingAs($this->sam, 'staff')->postJson('/api/requests/location', ['action' => 'clock-in', 'location_id' => $second->id])
         ->assertOk()->assertJsonPath('record.location', 'Station Road')->assertJsonPath('record.shift', null);
+});
+
+/** @return list<int> */
+function requestsAt(Location $location): array
+{
+    return array_column(test()->actingAs(User::query()->first() ?? User::factory()->create(), 'web')->get(route('attendance.today', $location))->inertiaProps('requests'), 'id');
+}
+
+test('a request belongs to the location of its record, and is not found at another', function () {
+    $other = makeLocation('Station Road');
+    $this->sam->locations()->attach($other);
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:00', null);
+    sendRequest($this->sam)->assertOk();
+    $request = StaffRequest::sole();
+
+    expect($request->location_id)->toBe($record->location_id)
+        ->and(requestsAt($record->location))->toBe([$request->id])
+        ->and(requestsAt($other))->toBe([]);
+    $this->put(route('requests.update', [$other, $request]), ['decision' => 'reject'])->assertNotFound();
+    expect($request->refresh()->status)->toBe(RequestStatus::Waiting);
+});
+
+test('a request about the only shift that day belongs to the shift’s location', function () {
+    $other = makeLocation('Station Road');
+    $this->sam->locations()->attach($other);
+    makeShift($this->sam, changes: ['location_id' => $other->id]);
+    sendRequest($this->sam, ['type' => 'forgot_clock_in', 'time' => '09:00']);
+
+    expect(StaffRequest::sole()->location_id)->toBe($other->id);
+});
+
+test('a request that could be about two locations is shown at both, until one answers', function () {
+    [$high, $station, $unrelated] = [$this->sam->locations->first(), makeLocation('Station Road'), makeLocation('Not theirs')];
+    $this->sam->locations()->attach($station);
+    makeRecord(makeShift($this->sam, '2026-12-29 08:00', '2026-12-29 11:00'), '2026-12-29 08:00', '2026-12-29 11:00');
+    $second = makeRecord(makeShift($this->sam, '2026-12-29 12:00', '2026-12-29 17:00', ['location_id' => $station->id]), '2026-12-29 12:00', '2026-12-29 17:00');
+    sendRequest($this->sam)->assertOk();
+    $request = StaffRequest::sole();
+
+    expect($request)->location_id->toBeNull()->attendance_record_id->toBeNull()
+        ->and(requestsAt($high))->toBe([$request->id])
+        ->and(requestsAt($station))->toBe([$request->id])
+        ->and(requestsAt($unrelated))->toBe([]);
+
+    // The answer changes the record of the location that gave it.
+    $this->put(route('requests.update', [$station, $request]), ['decision' => 'accept', 'time' => '17:05'])->assertSessionHasNoErrors();
+    expect($request->refresh())->location_id->toBe($station->id)->attendance_record_id->toBe($second->id)
+        ->and($second->refresh()->clocked_out_at->format('H:i'))->toBe('17:05')
+        ->and(requestsAt($high))->toBe([]);
+    $this->put(route('requests.update', [$high, $request]), ['decision' => 'reject'])->assertNotFound();
 });

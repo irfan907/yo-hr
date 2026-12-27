@@ -1,7 +1,9 @@
 <?php
 
+use App\Enums\RequestType;
 use App\Models\BusinessSetting;
 use App\Models\Location;
+use App\Models\StaffRequest;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
@@ -15,11 +17,6 @@ function validBusinessSettings(array $changes = []): array
         'brand_name' => 'Corner Cafe',
         'brand_colour' => '#fde047',
         'currency' => 'EUR',
-        'late_after_minutes' => 10,
-        'earliest_clock_in_minutes' => 20,
-        'missed_clock_out_minutes' => 90,
-        'auto_approves_records' => true,
-        'takes_kiosk_photos' => false,
         ...$changes,
     ];
 }
@@ -56,10 +53,16 @@ test('settings start with the values in the build plan', function () {
         ->get(route('business-settings.edit'))
         ->assertInertia(fn (Assert $page) => $page
             ->component('business/settings')
-            ->where('settings.currency', 'GBP')
-            ->where('settings.late_after_minutes', 5)
-            ->where('settings.earliest_clock_in_minutes', 15)
-            ->where('settings.missed_clock_out_minutes', 120));
+            ->where('settings.currency', 'GBP'));
+
+    $this->get(route('locations.edit', makeLocation()))->assertInertia(fn (Assert $page) => $page
+        ->component('business/location-settings')
+        ->where('settings.name', 'High Street')
+        ->where('settings.late_after_minutes', 5)
+        ->where('settings.earliest_clock_in_minutes', 15)
+        ->where('settings.missed_clock_out_minutes', 120)
+        ->where('settings.auto_approves_records', false)
+        ->where('settings.takes_kiosk_photos', true));
 });
 
 test('the owner can change the settings and there is only ever one row', function () {
@@ -132,9 +135,6 @@ test('wrong settings are refused', function (string $field, mixed $value) {
     'colour name' => ['brand_colour', 'red'],
     'short colour code' => ['brand_colour', '#fff'],
     'unknown currency' => ['currency', 'XYZ'],
-    'negative minutes' => ['late_after_minutes', -1],
-    'part minutes' => ['earliest_clock_in_minutes', 1.5],
-    'no missed clock-out time' => ['missed_clock_out_minutes', 0],
     'svg logo' => fn () => ['logo', UploadedFile::fake()->createWithContent('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>')],
     'logo too large' => fn () => ['logo', UploadedFile::fake()->image('logo.png')->size(1025)],
 ]);
@@ -166,12 +166,26 @@ function validLocation(array $changes = []): array
     ];
 }
 
+/** What a location's own Settings page sends. */
+function validLocationSettings(array $changes = []): array
+{
+    return [
+        ...validLocation(),
+        'late_after_minutes' => 5,
+        'earliest_clock_in_minutes' => 15,
+        'missed_clock_out_minutes' => 120,
+        'auto_approves_records' => false,
+        'takes_kiosk_photos' => true,
+        ...$changes,
+    ];
+}
+
 test('guests cannot see or change locations', function () {
     $location = Location::create(validLocation());
 
     $this->get(route('locations.index'))->assertRedirect(route('login'));
     $this->post(route('locations.store'), validLocation())->assertRedirect(route('login'));
-    $this->put(route('locations.update', $location), validLocation(['name' => 'Changed']))->assertRedirect(route('login'));
+    $this->put(route('locations.update', $location), validLocationSettings(['name' => 'Changed']))->assertRedirect(route('login'));
     $this->patch(route('locations.status', $location), ['is_active' => false])->assertRedirect(route('login'));
 
     expect(Location::count())->toBe(1)
@@ -188,7 +202,7 @@ test('the owner can add two locations and change one distance', function () {
     $this->post(route('locations.store'), validLocation(['name' => 'Station Road']));
 
     $station = Location::firstWhere('name', 'Station Road');
-    $this->put(route('locations.update', $station), validLocation(['name' => 'Station Road', 'clock_in_distance_metres' => 250]))
+    $this->put(route('locations.update', $station), validLocationSettings(['name' => 'Station Road', 'clock_in_distance_metres' => 250]))
         ->assertSessionHasNoErrors();
 
     expect($station->refresh()->clock_in_distance_metres)->toBe(250)
@@ -217,7 +231,7 @@ test('editing a location cannot change its status', function () {
     $location = Location::create(validLocation());
 
     $this->actingAs(User::factory()->create())
-        ->put(route('locations.update', $location), validLocation(['is_active' => '0']));
+        ->put(route('locations.update', $location), validLocationSettings(['is_active' => '0']));
 
     expect($location->refresh()->is_active)->toBeTrue();
 });
@@ -259,8 +273,8 @@ test('a location’s history shows who changed it, and only its own changes', fu
     $this->post(route('locations.store'), validLocation(['name' => 'Station Road']));
     $location = Location::firstWhere('name', 'High Street');
 
-    $this->put(route('locations.update', $location), validLocation());
-    $this->put(route('locations.update', $location), validLocation(['clock_in_distance_metres' => 250]));
+    $this->put(route('locations.update', $location), validLocationSettings());
+    $this->put(route('locations.update', $location), validLocationSettings(['clock_in_distance_metres' => 250]));
     $this->patch(route('locations.status', $location), ['is_active' => '0']);
 
     $this->get(route('locations.history', $location))->assertInertia(fn (Assert $page) => $page
@@ -277,8 +291,85 @@ test('guests cannot see a location’s history', function () {
 });
 
 test('changed settings are used straight away', function () {
-    expect(BusinessSetting::current()->late_after_minutes)->toBe(5);
-    $this->actingAs(User::factory()->create())->put(route('business-settings.update'), validBusinessSettings(['late_after_minutes' => 9]));
+    expect(BusinessSetting::current()->brand_name)->toBe(config('app.name'));
+    $this->actingAs(User::factory()->create())->put(route('business-settings.update'), validBusinessSettings());
 
-    expect(BusinessSetting::current()->late_after_minutes)->toBe(9);
+    expect(BusinessSetting::current()->brand_name)->toBe('Corner Cafe');
+});
+
+test('wrong clock-in rules are refused', function (string $field, mixed $value) {
+    $location = makeLocation();
+
+    $this->actingAs(User::factory()->create())
+        ->put(route('locations.update', $location), validLocationSettings(['name' => 'Changed', $field => $value]))
+        ->assertSessionHasErrors($field);
+
+    expect($location->refresh()->name)->toBe('High Street');
+})->with([
+    'negative minutes' => ['late_after_minutes', -1],
+    'part minutes' => ['earliest_clock_in_minutes', 1.5],
+    'clock-in open too early' => ['earliest_clock_in_minutes', 241],
+    'no missed clock-out time' => ['missed_clock_out_minutes', 0],
+]);
+
+test('clock-in rules are saved for one location, with a history', function () {
+    $this->actingAs(User::factory()->create(['name' => 'Olive Owner']));
+    [$highStreet, $stationRoad] = [makeLocation(), makeLocation('Station Road')];
+    $rules = ['late_after_minutes' => 10, 'earliest_clock_in_minutes' => 240, 'missed_clock_out_minutes' => 90, 'auto_approves_records' => true, 'takes_kiosk_photos' => false];
+
+    $this->put(route('locations.update', $highStreet), validLocationSettings($rules))
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('locations.edit', $highStreet));
+
+    expect($highStreet->refresh()->only(array_keys($rules)))->toBe($rules)
+        ->and($stationRoad->refresh()->late_after_minutes)->toBe(5);
+    $this->get(route('locations.history', $highStreet))->assertInertia(fn (Assert $page) => $page
+        ->has('entries', 1)
+        ->where('entries.0.action', 'Location changed')
+        ->where('entries.0.by', 'Olive Owner')
+        ->where('entries.0.details', fn ($details) => $details->count() === 5 && $details->contains(fn ($detail) => $detail['old'] === '5' && $detail['new'] === '10')));
+    $this->get(route('locations.history', $stationRoad))->assertInertia(fn (Assert $page) => $page->has('entries', 0));
+});
+
+test('without an active location, the owner is sent to add one', function () {
+    makeLocation()->update(['is_active' => false]);
+
+    $this->actingAs(User::factory()->create())->get(route('home'))->assertRedirect(route('locations.index'));
+});
+
+test('the only active location opens by itself', function () {
+    makeLocation('Closed shop')->update(['is_active' => false]);
+    $open = makeLocation('Open shop');
+
+    $this->actingAs(User::factory()->create())->get(route('home'))->assertRedirect(route('attendance.today', $open));
+});
+
+test('with several active locations, the owner chooses one', function () {
+    $this->travelTo('2026-12-29 12:00');
+    makeLocation('Closed shop')->update(['is_active' => false]);
+    [$station, $high] = [makeLocation('Station Road'), makeLocation('High Street')];
+    $sam = makeStaff(location: $high);
+    makeRecord($sam, '2026-12-29 09:00', null);
+    makeRecord($sam, '2026-12-28 09:00', '2026-12-28 17:00');
+    $sam->locations()->attach($station);
+    StaffRequest::query()->create(['staff_id' => $sam->id, 'location_id' => $high->id, 'type' => RequestType::Other, 'day' => '2026-12-29', 'message' => 'Here']);
+    // This one could be about either.
+    StaffRequest::query()->create(['staff_id' => $sam->id, 'type' => RequestType::Other, 'day' => '2026-12-29', 'message' => 'Where?']);
+
+    $this->actingAs(User::factory()->create())->get(route('home'))->assertInertia(fn (Assert $page) => $page
+        ->component('business/choose-location')
+        ->has('choices', 2)
+        ->where('choices.0.name', 'High Street')->where('choices.0.working_count', 1)->where('choices.0.request_count', 2)
+        ->where('choices.1.name', 'Station Road')->where('choices.1.working_count', 0)->where('choices.1.request_count', 1)
+        ->where('location', null)
+        ->has('locationChoices', 2));
+});
+
+test('every page of a location says which one is open', function () {
+    makeLocation();
+    $station = makeLocation('Station Road');
+
+    $this->actingAs(User::factory()->create())->get(route('attendance.today', $station))->assertInertia(fn (Assert $page) => $page
+        ->where('location', ['id' => $station->id, 'name' => 'Station Road', 'is_active' => true])
+        ->where('locationChoices.0.name', 'High Street')->where('locationChoices.1.name', 'Station Road'));
 });

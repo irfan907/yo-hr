@@ -255,3 +255,21 @@ test('a forgotten clock-out does not stop someone covering elsewhere', function 
     $this->travelTo('2026-12-30 09:00');
     clock('clock-in', $this->sam, at: $stationRoad)->assertJsonPath('record.clocked_in', '09:00')->assertJsonPath('record.location', 'Station Road');
 });
+
+test('each location decides how early people can clock in', function () {
+    $stationRoad = makeLocation('Station Road');
+    $stationRoad->update(['latitude' => 51.53, 'earliest_clock_in_minutes' => 60]);
+    $this->sam->locations()->attach($stationRoad);
+    makeShift($this->sam, '2026-12-29 10:00');
+    $early = makeShift($this->sam, '2026-12-29 10:00', changes: ['location_id' => $stationRoad->id]);
+
+    $this->travelTo('2026-12-29 08:59');
+    clock('clock-in', $this->sam, at: $stationRoad)->assertJsonValidationErrorFor('too_early');
+    $this->travelTo('2026-12-29 09:00');
+    clock('clock-in', $this->sam, at: $stationRoad)->assertOk();
+    expect(AttendanceRecord::sole()->shift_id)->toBe($early->id);
+
+    $priya = makeStaff('Priya Patel');
+    makeShift($priya, '2026-12-29 10:00');
+    clock('clock-in', $priya)->assertJsonPath('errors.too_early.0', 'You can clock in from 9:45am.');
+});

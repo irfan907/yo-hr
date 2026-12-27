@@ -25,11 +25,11 @@ it('saves the starting settings and no made-up data, even on the live copy', fun
 });
 
 it('keeps settings that are already saved', function () {
-    BusinessSetting::current()->fill(['brand_name' => 'Mine', 'late_after_minutes' => 9])->save();
+    BusinessSetting::current()->fill(['brand_name' => 'Mine', 'brand_colour' => '#123456'])->save();
 
     artisan('db:seed')->assertSuccessful();
 
-    expect(BusinessSetting::query()->sole()->only(['brand_name', 'late_after_minutes']))->toBe(['brand_name' => 'Mine', 'late_after_minutes' => 9]);
+    expect(BusinessSetting::query()->sole()->only(['brand_name', 'brand_colour']))->toBe(['brand_name' => 'Mine', 'brand_colour' => '#123456']);
 });
 
 // A Monday morning, a Saturday night, just after midnight, and the weeks the clocks change.
@@ -39,7 +39,7 @@ it('adds test data for every part of the system, whatever the day', function (st
     artisan('db:seed', ['class' => 'DemoSeeder'])->assertSuccessful();
 
     $lastMonday = CarbonImmutable::today()->startOfWeek(CarbonImmutable::MONDAY)->subWeek();
-    $lastWeek = app(AttendanceService::class)->list($lastMonday, $lastMonday->addDays(6));
+    $lastWeek = Location::query()->get()->flatMap(fn (Location $location) => app(AttendanceService::class)->list($lastMonday, $lastMonday->addDays(6), $location));
 
     expect($lastWeek->pluck('flags')->flatten(1)->pluck('value')->unique()->values()->all())->toEqualCanonicalizing([
         'early_start', 'late', 'left_early', 'finished_late', 'absent', 'missed_clock_out', 'break_not_recorded', 'unscheduled', 'location_not_confirmed',
@@ -51,8 +51,14 @@ it('adds test data for every part of the system, whatever the day', function (st
 
     actingAs(User::query()->sole());
 
-    foreach (['home', 'rota.index', 'attendance.index', 'pay.index', 'locations.index', 'pay-types.index', 'staff.index'] as $page) {
+    foreach (['home', 'pay.index', 'locations.index', 'pay-types.index', 'staff.index'] as $page) {
         $this->get(route($page))->assertOk();
+    }
+
+    foreach (Location::query()->get() as $location) {
+        foreach (['attendance.today', 'rota.index', 'attendance.index', 'locations.edit', 'locations.history'] as $page) {
+            $this->get(route($page, $location))->assertOk();
+        }
     }
 })->with(['2026-06-15 07:00', '2026-06-20 23:30', '2026-07-01 00:15', '2026-03-30 09:00', '2026-10-26 12:00', '2027-01-01 10:00']);
 
