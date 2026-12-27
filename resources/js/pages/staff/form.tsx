@@ -27,26 +27,25 @@ import {
     SelectValue,
 } from '@/components/ui/select';
 import {
+    formatAmounts,
     formatDay,
-    formatMinutes,
-    formatMoney,
     formatShortDay,
     formatTime,
 } from '@/lib/format';
+import type { Amounts } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { index as locationsIndex } from '@/routes/locations';
 import { index } from '@/routes/staff';
 import { index as payTypesIndex } from '@/routes/pay-types';
 
-type Pay = {
+type PayLine = {
+    id: number;
     pay_type_id: number;
-    hourly_rate_pence: number | null;
-    yearly_salary_pence: number | null;
-    contracted_weekly_minutes: number | null;
-    overtime_rate_pence: number | null;
+    pay_type: string;
+    starts_on: string;
+    is_current: boolean;
+    rate: Amounts | null;
 };
-
-type PayLine = Pay & { id: number; pay_type: string; starts_on: string };
 
 type StaffMember = {
     id: number;
@@ -61,7 +60,6 @@ type StaffMember = {
     can_use_kiosk_mode: boolean;
     has_kiosk_pin: boolean;
     location_ids: number[];
-    current_pay_id: number | null;
     future_shifts: {
         id: number;
         day: string;
@@ -72,7 +70,7 @@ type StaffMember = {
     pay_history: PayLine[];
 };
 
-type PayType = { id: number; name: string; amounts: (keyof Pay)[] };
+type PayType = { id: number; name: string; rate: Amounts | null };
 
 type Props = {
     staff: StaffMember | null;
@@ -83,108 +81,111 @@ type Props = {
 
 type Errors = Partial<Record<string, string>>;
 
-/** The amounts are typed in pounds and hours, and stored in pence and minutes. */
-const amountFields = [
-    {
-        column: 'hourly_rate_pence',
-        name: 'hourly_rate',
-        label: 'Hourly rate',
-        divideBy: 100,
-    },
-    {
-        column: 'yearly_salary_pence',
-        name: 'yearly_salary',
-        label: 'Yearly salary',
-        divideBy: 100,
-    },
-    {
-        column: 'contracted_weekly_minutes',
-        name: 'contracted_hours',
-        label: 'Contracted hours each week',
-        divideBy: 60,
-    },
-    {
-        column: 'overtime_rate_pence',
-        name: 'overtime_rate',
-        label: 'Overtime rate per hour',
-        divideBy: 100,
-    },
-] as const;
-
-function PayFields({
+/** What each pay type pays is set in Pay types, so here it is only chosen. */
+function PayTypeField({
     payTypes,
-    current,
-    errors,
+    currentId,
+    error,
 }: {
     payTypes: PayType[];
-    current?: PayLine;
-    errors: Errors;
+    currentId?: number;
+    error?: string;
 }) {
     const { currency } = usePage().props;
-    const [payTypeId, setPayTypeId] = useState(
-        String(current?.pay_type_id ?? ''),
-    );
-    const needed =
-        payTypes.find((payType) => String(payType.id) === payTypeId)?.amounts ??
-        [];
 
     return (
-        <>
-            <div className="grid gap-2">
-                <Label htmlFor="pay_type_id">Pay type</Label>
-                <Select
-                    name="pay_type_id"
-                    value={payTypeId}
-                    onValueChange={setPayTypeId}
-                    required
+        <div className="grid gap-2">
+            <Label htmlFor="pay_type_id">Pay type</Label>
+            <Select
+                name="pay_type_id"
+                defaultValue={currentId ? String(currentId) : undefined}
+                required
+            >
+                <SelectTrigger id="pay_type_id" className="w-full">
+                    <SelectValue placeholder="Choose a pay type" />
+                </SelectTrigger>
+                <SelectContent>
+                    {payTypes.map(({ id, name, rate }) => (
+                        <SelectItem
+                            key={id}
+                            value={String(id)}
+                            disabled={rate === null}
+                        >
+                            {name}
+                            <span className="text-muted-foreground">
+                                {formatAmounts(rate, currency)}
+                            </span>
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+            <p className="text-sm text-muted-foreground">
+                Rates and salaries are set in{' '}
+                <Link
+                    href={payTypesIndex()}
+                    className="underline underline-offset-4"
                 >
-                    <SelectTrigger id="pay_type_id" className="w-full">
-                        <SelectValue placeholder="Choose a pay type" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {payTypes.map((payType) => (
-                            <SelectItem
-                                key={payType.id}
-                                value={String(payType.id)}
-                            >
-                                {payType.name}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-                <InputError message={errors.pay_type_id} />
+                    Pay types
+                </Link>
+                .
+            </p>
+            <InputError message={error} />
+        </div>
+    );
+}
+
+const PIN_LENGTH = 6;
+
+function randomPin(): string {
+    const [number] = crypto.getRandomValues(new Uint32Array(1));
+
+    return String(number % 10 ** PIN_LENGTH).padStart(PIN_LENGTH, '0');
+}
+
+/** Starts with a random PIN, which the owner can replace with their own. */
+function PinField({
+    pin,
+    onChange,
+    error,
+    hint,
+}: {
+    pin: string;
+    onChange: (pin: string) => void;
+    error?: string;
+    hint: string;
+}) {
+    return (
+        <div className="grid gap-2">
+            <Label htmlFor="pin">PIN</Label>
+            <div className="flex gap-2">
+                <Input
+                    id="pin"
+                    name="pin"
+                    value={pin}
+                    onChange={(event) =>
+                        onChange(event.target.value.replace(/\D/g, ''))
+                    }
+                    inputMode="numeric"
+                    autoComplete="off"
+                    pattern={`[0-9]{${PIN_LENGTH}}`}
+                    title={`${PIN_LENGTH} digits`}
+                    maxLength={PIN_LENGTH}
+                    aria-describedby="pin-hint"
+                    className="w-32 font-mono tracking-widest"
+                />
+                <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => onChange(randomPin())}
+                >
+                    Random PIN
+                </Button>
             </div>
-
-            {amountFields
-                .filter((field) => needed.includes(field.column))
-                .map((field) => {
-                    const amount = current?.[field.column];
-
-                    return (
-                        <div key={field.name} className="grid gap-2">
-                            <Label htmlFor={field.name}>
-                                {field.label}
-                                {field.divideBy === 100 && ` (${currency})`}
-                            </Label>
-                            <Input
-                                id={field.name}
-                                name={field.name}
-                                type="number"
-                                step="0.01"
-                                min="0.01"
-                                defaultValue={
-                                    amount
-                                        ? +(amount / field.divideBy).toFixed(2)
-                                        : ''
-                                }
-                                className="w-44"
-                                required
-                            />
-                            <InputError message={errors[field.name]} />
-                        </div>
-                    );
-                })}
-        </>
+            <p id="pin-hint" className="text-sm text-muted-foreground">
+                {hint}
+            </p>
+            <InputError message={error} />
+        </div>
     );
 }
 
@@ -352,7 +353,14 @@ function AppInvite({ staff }: { staff: StaffMember }) {
 
 /** A PIN lets someone clock in on a tablet in kiosk mode. Turning a tablet into one needs the permission too. */
 function Kiosk({ staff }: { staff: StaffMember }) {
-    const [pin, setPin] = useState<string | null>(null);
+    const { flash } = usePage();
+    // Straight after adding someone, their PIN comes with the page.
+    const [savedPin, setSavedPin] = useState(
+        (flash.kioskPin as string | undefined) ?? null,
+    );
+    // The PIN being chosen, or null while nobody is choosing one.
+    const [newPin, setNewPin] = useState<string | null>(null);
+    const [error, setError] = useState<string>();
     const [isSaving, setIsSaving] = useState(false);
     const options = {
         preserveScroll: true,
@@ -360,21 +368,29 @@ function Kiosk({ staff }: { staff: StaffMember }) {
         onFinish: () => setIsSaving(false),
     };
 
-    const create = () =>
+    const choosePin = (pin: string | null) => {
+        setNewPin(pin);
+        setError(undefined);
+    };
+
+    const savePin = () =>
         router.post(
             StaffController.createPin(staff.id).url,
-            {},
+            { pin: newPin },
             {
                 ...options,
-                onFlash: (flash) =>
-                    flash.kioskPin && setPin(flash.kioskPin as string),
+                onSuccess: () => {
+                    setSavedPin(newPin);
+                    choosePin(null);
+                },
+                onError: (errors) => setError(errors.pin),
             },
         );
 
     const remove = () =>
         router.delete(StaffController.removePin(staff.id).url, {
             ...options,
-            onSuccess: () => setPin(null),
+            onSuccess: () => setSavedPin(null),
         });
 
     const allowKioskMode = (isAllowed: boolean) =>
@@ -397,8 +413,8 @@ function Kiosk({ staff }: { staff: StaffMember }) {
                     <Button
                         variant="outline"
                         size="sm"
-                        onClick={create}
-                        disabled={isSaving}
+                        onClick={() => choosePin(randomPin())}
+                        disabled={isSaving || newPin !== null}
                     >
                         {staff.has_kiosk_pin
                             ? 'Create a new PIN'
@@ -417,14 +433,42 @@ function Kiosk({ staff }: { staff: StaffMember }) {
                 </div>
             }
         >
-            {pin && (
+            {newPin !== null && (
+                <form
+                    className="space-y-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        savePin();
+                    }}
+                >
+                    <PinField
+                        pin={newPin}
+                        onChange={choosePin}
+                        error={error}
+                        hint="Use this random PIN or type your own 6 digits. It replaces any PIN they have now."
+                    />
+                    <div className="flex gap-2">
+                        <Button disabled={isSaving || newPin === ''}>
+                            Save PIN
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => choosePin(null)}
+                        >
+                            Cancel
+                        </Button>
+                    </div>
+                </form>
+            )}
+            {savedPin && newPin === null && (
                 <p className="rounded-lg border p-4 text-sm">
                     Give {staff.name} this PIN. It’s only shown now:{' '}
                     <span
                         data-test="kiosk-pin"
                         className="font-mono text-lg font-medium tracking-widest"
                     >
-                        {pin}
+                        {savedPin}
                     </span>
                 </p>
             )}
@@ -466,28 +510,14 @@ function PayHistory({
 }) {
     const { currency } = usePage().props;
 
-    const describe = (line: PayLine) =>
-        [
-            line.hourly_rate_pence &&
-                `${formatMoney(line.hourly_rate_pence, currency)} an hour`,
-            line.yearly_salary_pence &&
-                `${formatMoney(line.yearly_salary_pence, currency)} a year`,
-            line.contracted_weekly_minutes &&
-                `${formatMinutes(line.contracted_weekly_minutes)} a week`,
-            line.overtime_rate_pence &&
-                `overtime ${formatMoney(line.overtime_rate_pence, currency)} an hour`,
-        ]
-            .filter(Boolean)
-            .join(', ');
-
     return (
         <SectionCard
             isFlush
             title="Pay"
-            description="Every change is kept, newest first"
+            description="Their pay type, newest first"
             action={
                 <Button variant="outline" size="sm" onClick={onChange}>
-                    Change pay
+                    Change pay type
                 </Button>
             }
         >
@@ -496,12 +526,13 @@ function PayHistory({
                     <li key={line.id} className="space-y-1 px-5 py-4 text-sm">
                         <p className="flex items-center gap-2 font-medium">
                             From {formatDay(line.starts_on)}
-                            {line.id === staff.current_pay_id && (
+                            {line.is_current && (
                                 <Badge variant="secondary">Now</Badge>
                             )}
                         </p>
                         <p className="text-muted-foreground">
-                            {line.pay_type}: {describe(line)}
+                            {line.pay_type}:{' '}
+                            {formatAmounts(line.rate, currency)}
                         </p>
                     </li>
                 ))}
@@ -517,9 +548,8 @@ export default function StaffForm({
     today,
 }: Props) {
     const [openDialog, setOpenDialog] = useState<'pay' | 'status' | null>(null);
-    const currentPay = staff?.pay_history.find(
-        (line) => line.id === staff.current_pay_id,
-    );
+    const currentPay = staff?.pay_history.find((line) => line.is_current);
+    const [pin, setPin] = useState(randomPin);
 
     if (!staff && (locations.length === 0 || payTypes.length === 0)) {
         return (
@@ -604,9 +634,20 @@ export default function StaffForm({
                                             title="Pay"
                                             description="Applies from the start date"
                                         >
-                                            <PayFields
+                                            <PayTypeField
                                                 payTypes={payTypes}
-                                                errors={errors}
+                                                error={errors.pay_type_id}
+                                            />
+                                        </SectionCard>
+                                        <SectionCard
+                                            title="Kiosk"
+                                            description="For clocking in on a work tablet"
+                                        >
+                                            <PinField
+                                                pin={pin}
+                                                onChange={setPin}
+                                                error={errors.pin}
+                                                hint="Use this random PIN or type your own 6 digits. Leave it empty for no PIN."
                                             />
                                         </SectionCard>
                                         <Button disabled={processing}>
@@ -639,11 +680,11 @@ export default function StaffForm({
                     {openDialog === 'pay' && (
                         <DialogContent className="max-h-[90svh] overflow-y-auto">
                             <DialogHeader>
-                                <DialogTitle>Change pay</DialogTitle>
+                                <DialogTitle>Change pay type</DialogTitle>
                                 <DialogDescription>
-                                    Earlier shifts keep the old pay. To correct
-                                    a mistake, use the same start date as the
-                                    line in the history.
+                                    Earlier shifts keep the old pay type. To
+                                    correct a mistake, use the same start date
+                                    as the line in the history.
                                 </DialogDescription>
                             </DialogHeader>
                             <Form
@@ -654,10 +695,10 @@ export default function StaffForm({
                             >
                                 {({ processing, errors }) => (
                                     <>
-                                        <PayFields
+                                        <PayTypeField
                                             payTypes={payTypes}
-                                            current={currentPay}
-                                            errors={errors}
+                                            currentId={currentPay?.pay_type_id}
+                                            error={errors.pay_type_id}
                                         />
                                         <div className="grid gap-2">
                                             <Label htmlFor="starts_on">
@@ -675,10 +716,8 @@ export default function StaffForm({
                                                 id="starts-hint"
                                                 className="text-sm text-muted-foreground"
                                             >
-                                                Hourly rates: any day.
-                                                Contracted hours and overtime
-                                                rates: a Monday. Salary and pay
-                                                type: the 1st of a month.
+                                                The 1st of a month, or any day
+                                                between two hourly pay types.
                                             </p>
                                             <InputError
                                                 message={errors.starts_on}

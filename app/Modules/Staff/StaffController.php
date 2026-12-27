@@ -36,7 +36,7 @@ class StaffController extends Controller
 
         return Inertia::render('staff/index', [
             'staff' => Staff::query()
-                ->with(['locations:id,name', 'payRates.payType'])
+                ->with(['locations:id,name', 'payHistory.payType'])
                 ->when($filters['search'] ?? null, fn (Builder $query, string $search) => $query->whereLike('name', "%{$search}%"))
                 ->when($filters['location'] ?? null, fn (Builder $query, $location) => $query->whereRelation('locations', 'locations.id', $location))
                 ->when($status !== 'all', fn (Builder $query) => $query->where('is_active', $status === 'active'))
@@ -48,7 +48,7 @@ class StaffController extends Controller
                     'job_role' => $staff->job_role,
                     'is_active' => $staff->is_active,
                     'locations' => $staff->locations->pluck('name'),
-                    'pay_type' => $staff->payRateOn(today())?->payType->name,
+                    'pay_type' => $staff->payTypeOn(today())?->name,
                     'invite_status' => $staff->inviteStatus()->value,
                 ]),
             'locations' => Location::query()->orderBy('name')->get(['id', 'name']),
@@ -69,9 +69,24 @@ class StaffController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $details = $this->validateDetails($request);
-        $pay = $this->validatePay($request);
+        $payType = $this->validatePayType($request);
 
-        $staff = $this->staffService->add($details['staff'], $details['location_ids'], $pay);
+        $pin = $this->validatePin($request);
+
+        $staff = DB::transaction(function () use ($details, $payType, $pin) {
+            $staff = $this->staffService->add($details['staff'], $details['location_ids'], $payType);
+
+            if ($pin !== null) {
+                $this->loginService->createPin($staff, $pin);
+            }
+
+            return $staff;
+        });
+
+        if ($pin !== null) {
+            Inertia::flash('kioskPin', $pin);
+        }
+
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Staff member added.']);
 
         return to_route('staff.edit', $staff);
@@ -79,7 +94,7 @@ class StaffController extends Controller
 
     public function edit(Staff $staff): Response
     {
-        $staff->load(['locations', 'payRates.payType']);
+        $staff->load(['locations', 'payHistory.payType.payRates']);
 
         return Inertia::render('staff/form', [
             ...$this->formOptions($staff),
@@ -91,7 +106,6 @@ class StaffController extends Controller
                 'can_use_kiosk_mode' => $staff->can_use_kiosk_mode,
                 'has_kiosk_pin' => $staff->kiosk_pin_hash !== null,
                 'location_ids' => $staff->locations->pluck('id'),
-                'current_pay_id' => $staff->payRateOn(today())?->id,
                 'future_shifts' => $this->rotaService->futureShifts($staff)->map(fn (Shift $shift) => [
                     'id' => $shift->id,
                     'day' => $shift->day->toDateString(),
@@ -99,11 +113,7 @@ class StaffController extends Controller
                     'end' => $shift->ends_at->format('H:i'),
                     'location' => $shift->location->name,
                 ]),
-                'pay_history' => $staff->payRates->reverse()->values()->map(fn (PayRate $rate) => [
-                    ...$rate->only(['id', ...PayRate::PAY_FIELDS]),
-                    'starts_on' => $rate->starts_on->toDateString(),
-                    'pay_type' => $rate->payType->name,
-                ]),
+                'pay_history' => $this->describePayHistory($staff),
             ],
             'today' => today()->toDateString(),
         ]);
@@ -125,9 +135,8 @@ class StaffController extends Controller
     public function changePay(Request $request, Staff $staff): RedirectResponse
     {
         $startsOn = $request->validate(['starts_on' => ['required', 'date_format:Y-m-d']])['starts_on'];
-        $pay = $this->validatePay($request, $staff);
 
-        $this->staffService->changePay($staff, $pay, CarbonImmutable::parse($startsOn));
+        $this->staffService->changePayType($staff, $this->validatePayType($request, $staff), CarbonImmutable::parse($startsOn));
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Pay change saved.']);
 
         return to_route('staff.edit', $staff);
@@ -140,9 +149,9 @@ class StaffController extends Controller
         return to_route('staff.edit', $staff);
     }
 
-    public function createPin(Staff $staff): RedirectResponse
+    public function createPin(Request $request, Staff $staff): RedirectResponse
     {
-        Inertia::flash('kioskPin', $this->loginService->createPin($staff));
+        Inertia::flash('kioskPin', $this->loginService->createPin($staff, $this->validatePin($request)));
 
         return to_route('staff.edit', $staff);
     }
@@ -192,13 +201,38 @@ class StaffController extends Controller
     private function formOptions(?Staff $staff = null): array
     {
         $assignedLocations = $staff?->locations->pluck('id') ?? [];
-        $currentPayType = $staff?->payRateOn(today())?->pay_type_id;
+        $currentPayType = $staff?->payTypeOn(today())?->id;
 
         return [
             'locations' => Location::query()->where('is_active', true)->orWhereIn('id', $assignedLocations)->orderBy('name')->get(['id', 'name']),
-            'payTypes' => PayType::query()->where('is_active', true)->orWhere('id', $currentPayType)->orderBy('name')->get()
-                ->map(fn (PayType $payType) => [...$payType->only(['id', 'name']), 'amounts' => $payType->kind->amounts()]),
+            'payTypes' => PayType::query()->where('is_active', true)->orWhere('id', $currentPayType)->with('payRates')->orderBy('name')->get()
+                ->map(fn (PayType $payType) => [...$payType->only(['id', 'name']), 'rate' => $payType->rateOn(today())?->only(PayRate::AMOUNTS)]),
         ];
+    }
+
+    /**
+     * Newest first, each with the latest amounts it had, or will start with.
+     *
+     * @return list<array{id: int, pay_type_id: int, pay_type: string, starts_on: string, is_current: bool, rate: array<string, int|null>|null}>
+     */
+    private function describePayHistory(Staff $staff): array
+    {
+        $lines = [];
+        $lastDay = null;
+
+        foreach ($staff->payHistory->reverse() as $line) {
+            $shownOn = collect([today()->toImmutable(), $lastDay])->filter()->min()->max($line->starts_on);
+            $lines[] = [
+                ...$line->only(['id', 'pay_type_id']),
+                'pay_type' => $line->payType->name,
+                'starts_on' => $line->starts_on->toDateString(),
+                'is_current' => $line->starts_on->lte(today()) && ($lastDay === null || $lastDay->gte(today())),
+                'rate' => $line->payType->rateOn($shownOn)?->only(PayRate::AMOUNTS),
+            ];
+            $lastDay = $line->starts_on->subDay();
+        }
+
+        return $lines;
     }
 
     /**
@@ -244,39 +278,30 @@ class StaffController extends Controller
     }
 
     /**
-     * Turn the amounts typed in pounds and hours into pence and minutes,
-     * keeping only the ones this kind of pay needs.
-     *
-     * @return array<string, int|null>
+     * The one shown on the form, either random or typed by the owner.
      */
-    private function validatePay(Request $request, ?Staff $staff = null): array
+    private function validatePin(Request $request): ?string
+    {
+        return $request->validate(
+            ['pin' => ['nullable', 'string', 'digits:'.StaffLoginService::PIN_LENGTH]],
+            ['pin.digits' => 'The PIN must be '.StaffLoginService::PIN_LENGTH.' digits.'],
+        )['pin'] ?? null;
+    }
+
+    private function validatePayType(Request $request, ?Staff $staff = null): PayType
     {
         $payTypeId = $request->validate(['pay_type_id' => ['required', 'integer', Rule::exists(PayType::class, 'id')]])['pay_type_id'];
         $payType = PayType::query()->whereKey($payTypeId)->firstOrFail();
+        $problem = match (true) {
+            ! $payType->is_active && ! $staff?->payHistory->contains('pay_type_id', $payType->id) => 'This pay type is not active.',
+            $payType->payRates->isEmpty() => 'This pay type has no amounts yet. Add them in Pay types first.',
+            default => null,
+        };
 
-        if (! $payType->is_active && ! $staff?->payRates->contains('pay_type_id', $payType->id)) {
-            throw ValidationException::withMessages(['pay_type_id' => 'This pay type is not active.']);
+        if ($problem) {
+            throw ValidationException::withMessages(['pay_type_id' => $problem]);
         }
 
-        $needed = $payType->kind->amounts();
-        $rules = fn (string $amount, int $max) => in_array($amount, $needed)
-            ? ['required', 'numeric', 'decimal:0,2', 'gt:0', "max:{$max}"]
-            : ['exclude'];
-
-        $typed = $request->validate([
-            'hourly_rate' => $rules('hourly_rate_pence', 1000),
-            'yearly_salary' => $rules('yearly_salary_pence', 1000000),
-            'contracted_hours' => $rules('contracted_weekly_minutes', 168),
-            'overtime_rate' => $rules('overtime_rate_pence', 1000),
-        ]);
-        $convert = fn (string $field, int $multiplier) => isset($typed[$field]) ? (int) round((float) $typed[$field] * $multiplier) : null;
-
-        return [
-            'pay_type_id' => $payType->id,
-            'hourly_rate_pence' => $convert('hourly_rate', 100),
-            'yearly_salary_pence' => $convert('yearly_salary', 100),
-            'contracted_weekly_minutes' => $convert('contracted_hours', 60),
-            'overtime_rate_pence' => $convert('overtime_rate', 100),
-        ];
+        return $payType;
     }
 }

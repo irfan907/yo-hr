@@ -3,6 +3,7 @@
 use App\Enums\PayKind;
 use App\Models\AttendanceRecord;
 use App\Models\ChangeLog;
+use App\Models\PayType;
 use App\Models\Staff;
 use App\Models\User;
 use App\Modules\Pay\PayService;
@@ -29,14 +30,14 @@ function totalsFor(string $date, bool $isMonth = true): array
         : app(PayService::class)->totals($day->startOfWeek(), $day->startOfWeek()->addDays(6), false);
 }
 
-function hourly(int $pence, int $paidBreakMinutes = 0): array
+function hourly(int $pence, int $paidBreakMinutes = 0): PayType
 {
-    return ['pay_type_id' => makePayType(paidBreakMinutes: $paidBreakMinutes)->id, 'hourly_rate_pence' => $pence];
+    return makePayType(paidBreakMinutes: $paidBreakMinutes, amounts: ['hourly_rate_pence' => $pence]);
 }
 
-function manager(): array
+function manager(): PayType
 {
-    return ['pay_type_id' => makePayType(PayKind::SalaryOvertime)->id, 'yearly_salary_pence' => 3200000, 'contracted_weekly_minutes' => 2400, 'overtime_rate_pence' => 1800];
+    return makePayType(PayKind::SalaryOvertime);
 }
 
 /** A Monday to Saturday week of 46 hours. */
@@ -51,7 +52,7 @@ function workWeek(Staff $staff, string $monday, int $saturdayHours = 6): void
 
 test('worked examples for hourly pay', function (int $rate, int $paidBreak, array $record, ?bool $countsEarly, int $counted, int $pay) {
     [$planned, $plannedEnd, $in, $out, $break] = $record;
-    approvedRecord(makeStaff(pay: hourly($rate, $paidBreak)), $planned, $plannedEnd, $in, $out, [$break], $countsEarly);
+    approvedRecord(makeStaff(payType: hourly($rate, $paidBreak)), $planned, $plannedEnd, $in, $out, [$break], $countsEarly);
 
     $row = totalsFor($planned)['rows'][0];
     expect($row['counted_minutes'])->toBe($counted)->and($row['total_pence'])->toBe($pay);
@@ -146,12 +147,12 @@ test('a night shift counts on the day, week and month it started', function () {
 });
 
 test('a rate change gives one row per rate and leaves earlier shifts alone', function () {
-    $pay = hourly(1275);
-    $sam = makeStaff(pay: $pay);
+    $payType = hourly(1275);
+    $sam = makeStaff(payType: $payType);
     approvedRecord($sam, '2027-05-04 09:00', '2027-05-04 17:00', '2027-05-04 09:00', '2027-05-04 17:00');
     approvedRecord($sam, '2027-05-12 09:00', '2027-05-12 17:00', '2027-05-12 09:00', '2027-05-12 17:00');
     $noAmounts = ['yearly_salary_pence' => null, 'contracted_weekly_minutes' => null, 'overtime_rate_pence' => null];
-    app(StaffService::class)->changePay($sam, [...$noAmounts, ...$pay, 'hourly_rate_pence' => 1300], CarbonImmutable::parse('2027-05-12'));
+    app(StaffService::class)->setAmounts($payType, ['hourly_rate_pence' => 1300, ...$noAmounts], CarbonImmutable::parse('2027-05-12'));
 
     expect(array_column(totalsFor('2027-05-01')['rows'], 'total_pence'))->toBe([10200, 10400]);
 });
@@ -182,7 +183,7 @@ test('a part month needs the salary amount from the owner', function () {
 test('a pay type change partway through a week asks the owner to enter the overtime', function () {
     $morgan = makeStaff('Morgan Miles', hourly(1500));
     // 1 April 2027 is a Thursday.
-    app(StaffService::class)->changePay($morgan, [...manager(), 'hourly_rate_pence' => null], CarbonImmutable::parse('2027-04-01'));
+    app(StaffService::class)->changePayType($morgan, manager(), CarbonImmutable::parse('2027-04-01'));
     workWeek($morgan, '2027-03-29');
 
     $week = app(PayService::class)->weekOvertime($morgan, CarbonImmutable::parse('2027-03-29'));

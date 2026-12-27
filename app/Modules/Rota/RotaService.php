@@ -259,7 +259,7 @@ class RotaService
      */
     public function plannedMinutes(Shift $shift): int
     {
-        $paidBreakMinutes = $shift->staff->payRateOn($shift->day)?->payType->paidBreakMinutesOn($shift->day) ?? 0;
+        $paidBreakMinutes = $shift->staff->payTypeOn($shift->day)?->paidBreakMinutesOn($shift->day) ?? 0;
 
         return $shift->lengthMinutes() - max(0, $shift->planned_break_minutes - $paidBreakMinutes);
     }

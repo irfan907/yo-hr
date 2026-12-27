@@ -65,30 +65,26 @@ function makeLocation(string $name = 'High Street'): Location
     ]);
 }
 
-function makePayType(PayKind $kind = PayKind::Hourly, int $paidBreakMinutes = 0): PayType
+/**
+ * @param  array<string, int>  $amounts  in pence and minutes; what the kind needs unless given
+ */
+function makePayType(PayKind $kind = PayKind::Hourly, int $paidBreakMinutes = 0, array $amounts = []): PayType
 {
+    $usual = ['hourly_rate_pence' => 1275, 'yearly_salary_pence' => 3200000, 'contracted_weekly_minutes' => 2400, 'overtime_rate_pence' => 1800];
     $payType = PayType::query()->create(['name' => fake()->unique()->words(3, true), 'kind' => $kind]);
     $payType->paidBreakRules()->create(['paid_break_minutes' => $paidBreakMinutes, 'starts_on' => '2026-01-01']);
+    $payType->payRates()->create(['starts_on' => '2026-01-01', ...array_intersect_key($usual, array_flip($kind->amounts())), ...$amounts]);
 
     return $payType;
 }
 
-/**
- * @param  array<string, mixed>  $pay  amounts in pence and minutes; hourly at £12.75 unless given
- */
-function makeStaff(string $name = 'Sam Shaw', array $pay = [], ?Location $location = null, string $startDate = '2026-01-01'): Staff
+/** Hourly at £12.75 unless another pay type is given. */
+function makeStaff(string $name = 'Sam Shaw', ?PayType $payType = null, ?Location $location = null, string $startDate = '2026-01-01'): Staff
 {
     return app(StaffService::class)->add(
         ['name' => $name, 'email' => Str::slug($name, '.').'@example.com', 'start_date' => CarbonImmutable::parse($startDate)],
         [($location ?? Location::query()->first() ?? makeLocation())->id],
-        [
-            'pay_type_id' => $pay['pay_type_id'] ?? makePayType()->id,
-            'hourly_rate_pence' => $pay === [] ? 1275 : null,
-            'yearly_salary_pence' => null,
-            'contracted_weekly_minutes' => null,
-            'overtime_rate_pence' => null,
-            ...$pay,
-        ],
+        $payType ?? makePayType(),
     );
 }
 

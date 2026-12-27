@@ -21,7 +21,7 @@ use Illuminate\Validation\ValidationException;
  */
 class PayService
 {
-    private const RECORD_DETAILS = ['staff.payRates.payType.paidBreakRules', 'shift', 'breaks', 'location'];
+    private const RECORD_DETAILS = ['staff.payHistory.payType.paidBreakRules', 'staff.payHistory.payType.payRates', 'shift', 'breaks', 'location'];
 
     /**
      * The minutes that count towards pay, or null while a time is missing.
@@ -51,7 +51,7 @@ class PayService
 
             return max(0, (int) $breakStart->diffInMinutes($breakEnd));
         });
-        $paidBreakMinutes = $record->staff->payRateOn($record->day)?->payType->paidBreakMinutesOn($record->day) ?? 0;
+        $paidBreakMinutes = $record->staff->payTypeOn($record->day)?->paidBreakMinutesOn($record->day) ?? 0;
 
         return (int) $start->diffInMinutes($end) - max(0, $breakMinutes - $paidBreakMinutes);
     }
@@ -134,7 +134,7 @@ class PayService
         $records = $this->records($from->startOfWeek(CarbonImmutable::MONDAY), $to)->groupBy('staff_id');
         $rows = $overtime = $partMonths = $warnings = [];
 
-        foreach (Staff::query()->with('payRates.payType.paidBreakRules')->orderBy('name')->get() as $staff) {
+        foreach (Staff::query()->with(['payHistory.payType.paidBreakRules', 'payHistory.payType.payRates'])->orderBy('name')->get() as $staff) {
             $all = $records->get($staff->id) ?? new Collection;
             $inPeriod = $all->filter(fn (AttendanceRecord $record) => $record->day->gte($from));
             $lines = [];

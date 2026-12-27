@@ -1,4 +1,4 @@
-import { Form, Head } from '@inertiajs/react';
+import { Form, Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import PayTypesController from '@/actions/App/Modules/Staff/PayTypesController';
 import Heading from '@/components/heading';
@@ -23,7 +23,8 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import { formatDay } from '@/lib/format';
+import { formatAmounts, formatDay } from '@/lib/format';
+import type { Amounts } from '@/lib/format';
 import { index } from '@/routes/pay-types';
 
 type PayType = {
@@ -33,6 +34,9 @@ type PayType = {
     kind_label: string;
     is_active: boolean;
     is_assigned: boolean;
+    /** Null only for one that was never given amounts. */
+    rate: Amounts | null;
+    rates: (Amounts & { starts_on: string })[];
     paid_break_minutes: number;
     paid_break_rules: { starts_on: string; paid_break_minutes: number }[];
     used_by: string[];
@@ -40,9 +44,37 @@ type PayType = {
 
 type Props = {
     payTypes: PayType[];
-    kinds: { value: string; label: string }[];
+    kinds: { value: string; label: string; amounts: (keyof Amounts)[] }[];
     today: string;
 };
+
+/** The amounts are typed in pounds and hours, and stored in pence and minutes. */
+const amountFields = [
+    {
+        column: 'hourly_rate_pence',
+        name: 'hourly_rate',
+        label: 'Hourly rate',
+        divideBy: 100,
+    },
+    {
+        column: 'yearly_salary_pence',
+        name: 'yearly_salary',
+        label: 'Yearly salary',
+        divideBy: 100,
+    },
+    {
+        column: 'contracted_weekly_minutes',
+        name: 'contracted_hours',
+        label: 'Contracted hours each week',
+        divideBy: 60,
+    },
+    {
+        column: 'overtime_rate_pence',
+        name: 'overtime_rate',
+        label: 'Overtime rate per hour',
+        divideBy: 100,
+    },
+] as const;
 
 function describeBreaks(minutes: number): string {
     return minutes === 0
@@ -61,6 +93,9 @@ function PayTypeForm({
     today: string;
     onSaved: () => void;
 }) {
+    const { currency } = usePage().props;
+    const [kind, setKind] = useState(payType?.kind ?? kinds[0].value);
+    const needed = kinds.find(({ value }) => value === kind)?.amounts ?? [];
     const [breakMinutes, setBreakMinutes] = useState(
         String(payType?.paid_break_minutes ?? 0),
     );
@@ -110,7 +145,8 @@ function PayTypeForm({
                         ) : (
                             <Select
                                 name="kind"
-                                defaultValue={payType?.kind ?? kinds[0].value}
+                                value={kind}
+                                onValueChange={setKind}
                             >
                                 <SelectTrigger id="kind" className="w-full">
                                     <SelectValue />
@@ -129,6 +165,82 @@ function PayTypeForm({
                         )}
                         <InputError message={errors.kind} />
                     </div>
+
+                    {amountFields
+                        .filter((field) => needed.includes(field.column))
+                        .map((field) => {
+                            const amount = payType?.rate?.[field.column];
+
+                            return (
+                                <div key={field.name} className="grid gap-2">
+                                    <Label htmlFor={field.name}>
+                                        {field.label}
+                                        {field.divideBy === 100 &&
+                                            ` (${currency})`}
+                                    </Label>
+                                    <Input
+                                        id={field.name}
+                                        name={field.name}
+                                        type="number"
+                                        step="0.01"
+                                        min="0.01"
+                                        defaultValue={
+                                            amount
+                                                ? +(
+                                                      amount / field.divideBy
+                                                  ).toFixed(2)
+                                                : ''
+                                        }
+                                        className="w-44"
+                                        required
+                                    />
+                                    <InputError message={errors[field.name]} />
+                                </div>
+                            );
+                        })}
+
+                    {payType?.is_assigned ? (
+                        <div className="grid gap-2">
+                            <Label htmlFor="starts_on">
+                                If you change an amount, it starts on
+                            </Label>
+                            <Input
+                                id="starts_on"
+                                name="starts_on"
+                                type="date"
+                                defaultValue={today}
+                                aria-describedby="starts-hint"
+                                className="w-44"
+                                required
+                            />
+                            <p
+                                id="starts-hint"
+                                className="text-sm text-muted-foreground"
+                            >
+                                It changes for everyone on this pay type, and
+                                earlier shifts keep the old amount. Hourly
+                                rates: any day. Contracted hours and overtime
+                                rates: a Monday. Salary: the 1st of a month.
+                            </p>
+                            <InputError message={errors.starts_on} />
+                            <ul className="space-y-1 text-sm text-muted-foreground">
+                                {payType.rates.map((rate) => (
+                                    <li key={rate.starts_on}>
+                                        From {formatDay(rate.starts_on)}:{' '}
+                                        {formatAmounts(rate, currency)}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    ) : (
+                        payType && (
+                            <input
+                                type="hidden"
+                                name="starts_on"
+                                value={today}
+                            />
+                        )
+                    )}
 
                     <div className="grid gap-2">
                         <Label htmlFor="paid_break_minutes">
@@ -193,6 +305,7 @@ function PayTypeForm({
 }
 
 export default function PayTypes({ payTypes, kinds, today }: Props) {
+    const { currency } = usePage().props;
     const [editing, setEditing] = useState<PayType | 'new' | null>(null);
 
     return (
@@ -203,7 +316,7 @@ export default function PayTypes({ payTypes, kinds, today }: Props) {
                 <div className="flex items-start justify-between gap-4">
                     <Heading
                         title="Pay types"
-                        description="The rules for each way of paying people. Each person’s own amounts are on their staff record."
+                        description="What each group of staff is paid, and which breaks are paid"
                     />
                     <Button onClick={() => setEditing('new')}>
                         Add pay type
@@ -230,6 +343,23 @@ export default function PayTypes({ payTypes, kinds, today }: Props) {
                                             </Badge>
                                         )}
                                     </p>
+                                    <p className="text-sm">
+                                        {formatAmounts(payType.rate, currency)}
+                                    </p>
+                                    {payType.rates
+                                        .filter(
+                                            (rate) => rate.starts_on > today,
+                                        )
+                                        .map((rate) => (
+                                            <p
+                                                key={rate.starts_on}
+                                                className="text-sm text-muted-foreground"
+                                            >
+                                                From {formatDay(rate.starts_on)}
+                                                :{' '}
+                                                {formatAmounts(rate, currency)}
+                                            </p>
+                                        ))}
                                     <p className="text-sm text-muted-foreground">
                                         {payType.kind_label}.{' '}
                                         {describeBreaks(
@@ -326,7 +456,7 @@ export default function PayTypes({ payTypes, kinds, today }: Props) {
                                 : 'Edit pay type'}
                         </DialogTitle>
                         <DialogDescription>
-                            Rates and salaries are set on each staff record.
+                            Everyone on this pay type is paid these amounts.
                         </DialogDescription>
                     </DialogHeader>
                     {editing && (

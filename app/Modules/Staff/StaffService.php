@@ -2,11 +2,13 @@
 
 namespace App\Modules\Staff;
 
+use App\Enums\PayKind;
 use App\Models\ChangeLog;
 use App\Models\PaidBreakRule;
 use App\Models\PayRate;
 use App\Models\PayType;
 use App\Models\Staff;
+use App\Models\StaffPayType;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -16,57 +18,99 @@ class StaffService
     /**
      * @param  array<string, mixed>  $details
      * @param  list<int>  $locationIds
-     * @param  array<string, int|null>  $pay
      */
-    public function add(array $details, array $locationIds, array $pay): Staff
+    public function add(array $details, array $locationIds, PayType $payType): Staff
     {
-        return DB::transaction(function () use ($details, $locationIds, $pay) {
+        return DB::transaction(function () use ($details, $locationIds, $payType) {
             $staff = Staff::query()->create($details);
             $staff->locations()->sync($locationIds);
-            $this->changePay($staff, $pay, $staff->start_date);
+            $this->changePayType($staff, $payType, $staff->start_date);
 
             return $staff;
         });
     }
 
     /**
-     * Add a line to the pay history, or correct the line that starts on the same day.
-     *
-     * @param  array<string, int|null>  $pay  the PayRate::PAY_FIELDS values
+     * Put someone on a pay type until their next change, or correct the line that starts on the same day.
      */
-    public function changePay(Staff $staff, array $pay, CarbonImmutable $startsOn): PayRate
+    public function changePayType(Staff $staff, PayType $payType, CarbonImmutable $startsOn): void
     {
-        return DB::transaction(function () use ($staff, $pay, $startsOn) {
-            $history = $staff->payRates()->get();
+        $history = $staff->payHistory()->with('payType')->get();
+        $previous = $history->last(fn (StaffPayType $line) => $line->starts_on->lt($startsOn));
+        $sameDay = $history->first(fn (StaffPayType $line) => $line->starts_on->isSameDay($startsOn));
+        $next = $history->first(fn (StaffPayType $line) => $line->starts_on->gt($startsOn));
+        $replaced = $sameDay ?? $previous;
+
+        if ($history->isNotEmpty() && ! $replaced) {
+            $this->refuse("Pay history starts on {$history->firstOrFail()->starts_on->format('j M Y')}. Choose that day or later.");
+        }
+
+        if ($replaced?->pay_type_id === $payType->id) {
+            $this->refuse('They are already on this pay type then.');
+        }
+
+        if ($previous && ! $this->canChangeOn($startsOn, $previous->payType, $payType)) {
+            $this->refuse('This change must start on the 1st of a month. Only a change from one hourly pay type to another can start on any day.');
+        }
+
+        if ($next && ! $this->canChangeOn($next->starts_on, $payType, $next->payType)) {
+            $this->refuse("The change after it starts on {$next->starts_on->format('j M Y')}, which isn’t the 1st of a month. Choose an hourly pay type.");
+        }
+
+        DB::transaction(function () use ($staff, $payType, $startsOn, $sameDay, $replaced) {
+            $line = $sameDay ?? $staff->payHistory()->make(['starts_on' => $startsOn]);
+            $line->fill(['pay_type_id' => $payType->id])->save();
+            ChangeLog::record(
+                $staff,
+                $sameDay ? 'pay type corrected' : 'pay type changed',
+                $replaced ? ['pay_type' => $replaced->payType->name] : null,
+                ['pay_type' => $payType->name, 'starts_on' => $startsOn->toDateString()],
+            );
+        });
+
+        $staff->unsetRelation('payHistory');
+    }
+
+    /**
+     * Change what everyone on a pay type is paid from a day, or correct the amounts that start on the same day.
+     *
+     * @param  array<string, int|null>  $amounts  the PayRate::AMOUNTS values
+     */
+    public function setAmounts(PayType $payType, array $amounts, CarbonImmutable $startsOn): void
+    {
+        DB::transaction(function () use ($payType, $amounts, $startsOn) {
+            // Until someone is on it, there is no history to keep.
+            if (! $payType->staffLines()->exists()) {
+                $payType->payRates()->delete();
+            }
+
+            $history = $payType->payRates()->get();
+            $payType->setRelation('payRates', $history);
+
+            if ($history->isNotEmpty() && $payType->rateOn($startsOn)?->only(PayRate::AMOUNTS) === $amounts) {
+                return;
+            }
+
             $previous = $history->last(fn (PayRate $rate) => $rate->starts_on->lt($startsOn));
             $sameDay = $history->first(fn (PayRate $rate) => $rate->starts_on->isSameDay($startsOn));
-            $later = $history->filter(fn (PayRate $rate) => $rate->starts_on->gt($startsOn));
 
             if ($history->isNotEmpty() && ! $previous && ! $sameDay) {
-                $this->refuse("Pay history starts on {$history->first()->starts_on->format('j M Y')}. Choose that day or later.");
+                $this->refuse("The first amounts start on {$history->firstOrFail()->starts_on->format('j M Y')}. Choose that day or later.");
             }
 
-            $this->checkStartDate($previous, $pay, $startsOn);
+            $this->checkStartDate($previous, $amounts, $startsOn);
+            $oldAmounts = ($sameDay ?? $previous)?->only(PayRate::AMOUNTS);
 
-            $replaced = $sameDay ?? $previous;
-            $oldPay = $replaced?->only(PayRate::PAY_FIELDS);
+            $rate = $sameDay ?? $payType->payRates()->make(['starts_on' => $startsOn]);
+            $rate->fill($amounts)->save();
+            ChangeLog::record($rate, $sameDay ? 'pay corrected' : 'pay changed', $oldAmounts, [...$amounts, 'starts_on' => $startsOn->toDateString()]);
 
-            if ($later->isNotEmpty() && $oldPay && $oldPay['pay_type_id'] !== $pay['pay_type_id']) {
-                $this->refuse("Another change is already planned from {$later->first()->starts_on->format('j M Y')}. A new pay type must start after it.");
+            if ($oldAmounts) {
+                $this->carryForward($history->filter(fn (PayRate $rate) => $rate->starts_on->gt($startsOn)), $oldAmounts, $amounts);
             }
-
-            $rate = $sameDay ?? $staff->payRates()->make(['starts_on' => $startsOn]);
-            $rate->fill($pay)->save();
-            ChangeLog::record($rate, $sameDay ? 'pay corrected' : 'pay changed', $oldPay, [...$pay, 'starts_on' => $startsOn->toDateString()]);
-
-            if ($oldPay) {
-                $this->carryForward($later, $oldPay, $pay);
-            }
-
-            $staff->unsetRelation('payRates');
-
-            return $rate;
         });
+
+        $payType->unsetRelation('payRates');
     }
 
     public function setPaidBreakMinutes(PayType $payType, int $minutes, CarbonImmutable $startsOn): void
@@ -96,36 +140,36 @@ class StaffService
     {
         return array_values(Staff::query()
             ->where('is_active', true)
-            ->with('payRates')
+            ->with('payHistory.payType')
             ->orderBy('name')
             ->get()
-            ->filter(fn (Staff $staff) => $staff->payRateOn(today())?->pay_type_id === $payType->id
-                || $staff->payRates->contains(fn (PayRate $rate) => $rate->pay_type_id === $payType->id && $rate->starts_on->isFuture()))
+            ->filter(fn (Staff $staff) => $staff->payTypeOn(today())?->id === $payType->id
+                || $staff->payHistory->contains(fn (StaffPayType $line) => $line->pay_type_id === $payType->id && $line->starts_on->isFuture()))
             ->pluck('name')
             ->all());
     }
 
     /**
-     * Hourly rates can change on any day, contracted hours and overtime rates
-     * on a Monday, and salary and pay type on the 1st of a month.
-     *
-     * @param  array<string, int|null>  $pay
+     * A month has one salary and a week has one overtime rate, so changing to or from those starts on the 1st.
      */
-    private function checkStartDate(?PayRate $previous, array $pay, CarbonImmutable $startsOn): void
+    private function canChangeOn(CarbonImmutable $day, PayType $from, PayType $to): bool
+    {
+        return $day->day === 1 || ($from->kind === PayKind::Hourly && $to->kind === PayKind::Hourly);
+    }
+
+    /**
+     * Hourly rates can change on any day, contracted hours and overtime rates
+     * on a Monday, and salary on the 1st of a month.
+     *
+     * @param  array<string, int|null>  $amounts
+     */
+    private function checkStartDate(?PayRate $previous, array $amounts, CarbonImmutable $startsOn): void
     {
         if (! $previous) {
             return;
         }
 
-        $changed = fn (string $field) => $previous->getAttribute($field) !== $pay[$field];
-
-        if ($changed('pay_type_id')) {
-            if ($startsOn->day !== 1) {
-                $this->refuse('A new pay type must start on the 1st of a month.');
-            }
-
-            return;
-        }
+        $changed = fn (string $field) => $previous->getAttribute($field) !== $amounts[$field];
 
         $salaryIsWrong = $changed('yearly_salary_pence') && $startsOn->day !== 1;
         $weeklyIsWrong = ($changed('contracted_weekly_minutes') || $changed('overtime_rate_pence')) && ! $startsOn->isMonday();
@@ -148,22 +192,22 @@ class StaffService
      * changes again, so pass it on to later lines that still have the old value.
      *
      * @param  iterable<PayRate>  $later
-     * @param  array<string, mixed>  $oldPay
-     * @param  array<string, int|null>  $pay
+     * @param  array<string, mixed>  $oldAmounts
+     * @param  array<string, int|null>  $amounts
      */
-    private function carryForward(iterable $later, array $oldPay, array $pay): void
+    private function carryForward(iterable $later, array $oldAmounts, array $amounts): void
     {
-        $changedFields = array_filter(PayRate::PAY_FIELDS, fn (string $field) => $oldPay[$field] !== $pay[$field]);
+        $changedFields = array_filter(PayRate::AMOUNTS, fn (string $field) => $oldAmounts[$field] !== $amounts[$field]);
 
         foreach ($later as $rate) {
-            $changedFields = array_filter($changedFields, fn (string $field) => $rate->getAttribute($field) === $oldPay[$field]);
+            $changedFields = array_filter($changedFields, fn (string $field) => $rate->getAttribute($field) === $oldAmounts[$field]);
 
             if ($changedFields === []) {
                 return;
             }
 
             $before = $rate->only($changedFields);
-            $rate->fill(array_intersect_key($pay, array_flip($changedFields)))->save();
+            $rate->fill(array_intersect_key($amounts, array_flip($changedFields)))->save();
             ChangeLog::record($rate, 'pay updated by an earlier change', $before, $rate->only($changedFields));
         }
     }

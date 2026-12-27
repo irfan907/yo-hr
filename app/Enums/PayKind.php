@@ -18,7 +18,7 @@ enum PayKind: string
     }
 
     /**
-     * The amounts each person needs, as columns on pay_rates.
+     * The amounts a pay type of this kind needs, as columns on pay_rates.
      *
      * @return list<string>
      */
