@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import RecordsController from '@/actions/App/Modules/Attendance/RecordsController';
 import Heading from '@/components/heading';
@@ -29,6 +29,7 @@ export type AttendanceRow = {
     id: number | null;
     shift_id: number | null;
     day: string;
+    staff_id: number;
     staff: string;
     location: string;
     planned: {
@@ -45,7 +46,7 @@ export type AttendanceRow = {
     breaks: { start: string; end: string | null }[];
     counted_minutes: number | null;
     early_minutes: number;
-    /** The owner's answer to an early start, or null until answered. */
+    /** The answer to an early start, or null until answered. */
     counts_early_start: boolean | null;
     can_approve: boolean;
     flags: Label[];
@@ -88,12 +89,17 @@ function Filter({
 
 export default function Attendance({ period, filters, staff, records }: Props) {
     const location = useCurrentLocation();
+    const { auth } = usePage().props;
     const [selected, setSelected] = useState<number[]>([]);
-    const selectable = records.filter(
+    const notApproved = records.filter(
         ({ id, status }) =>
             id !== null &&
             status?.value !== 'approved' &&
             status?.value !== 'rejected',
+    );
+    // A manager can't approve their own.
+    const selectable = notApproved.filter(
+        ({ staff_id }) => staff_id !== auth.own_staff_id,
     );
     const chosen = selectable.filter(({ id }) => selected.includes(id ?? 0));
     const earlyStarts = chosen.filter(({ early_minutes }) => early_minutes > 0);
@@ -139,18 +145,20 @@ export default function Attendance({ period, filters, staff, records }: Props) {
                                 Add a missing record
                             </Link>
                         </Button>
-                        <Button variant="outline" asChild>
-                            <Link
-                                href={pay(location.id, {
-                                    query: {
-                                        period: period.type,
-                                        date: period.from,
-                                    },
-                                })}
-                            >
-                                Hours and pay
-                            </Link>
-                        </Button>
+                        {auth.can_manage_pay && (
+                            <Button variant="outline" asChild>
+                                <Link
+                                    href={pay(location.id, {
+                                        query: {
+                                            period: period.type,
+                                            date: period.from,
+                                        },
+                                    })}
+                                >
+                                    Hours and pay
+                                </Link>
+                            </Button>
+                        )}
                     </div>
                 </div>
 
@@ -205,7 +213,10 @@ export default function Attendance({ period, filters, staff, records }: Props) {
                                 label: 'Counted hours',
                                 value: formatMinutes(countedMinutes),
                             },
-                            { label: 'Not approved', value: selectable.length },
+                            {
+                                label: 'Not approved',
+                                value: notApproved.length,
+                            },
                             {
                                 label: 'Flagged',
                                 value: records.filter(
@@ -280,6 +291,13 @@ export default function Attendance({ period, filters, staff, records }: Props) {
                             </span>
                         )}
                     </div>
+                )}
+
+                {selectable.length < notApproved.length && (
+                    <p className="mb-4 text-sm text-muted-foreground">
+                        You can’t select your own records, because the owner
+                        approves them.
+                    </p>
                 )}
 
                 {records.length === 0 ? (
@@ -365,24 +383,35 @@ export default function Attendance({ period, filters, staff, records }: Props) {
                                             {formatShortDay(record.day)}
                                         </td>
                                         <td className="whitespace-nowrap">
-                                            <Link
-                                                href={
-                                                    record.id
-                                                        ? showRecord({
-                                                              location:
+                                            {record.id === null &&
+                                            record.staff_id ===
+                                                auth.own_staff_id ? (
+                                                <span className="font-medium">
+                                                    {record.staff}
+                                                </span>
+                                            ) : (
+                                                <Link
+                                                    href={
+                                                        record.id
+                                                            ? showRecord({
+                                                                  location:
+                                                                      location.id,
+                                                                  record: record.id,
+                                                              })
+                                                            : create(
                                                                   location.id,
-                                                              record: record.id,
-                                                          })
-                                                        : create(location.id, {
-                                                              query: {
-                                                                  shift: record.shift_id,
-                                                              },
-                                                          })
-                                                }
-                                                className="font-medium underline underline-offset-4"
-                                            >
-                                                {record.staff}
-                                            </Link>
+                                                                  {
+                                                                      query: {
+                                                                          shift: record.shift_id,
+                                                                      },
+                                                                  },
+                                                              )
+                                                    }
+                                                    className="font-medium underline underline-offset-4"
+                                                >
+                                                    {record.staff}
+                                                </Link>
+                                            )}
                                         </td>
                                         <td className="whitespace-nowrap">
                                             {record.planned

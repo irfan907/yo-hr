@@ -1,4 +1,4 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import PayController from '@/actions/App/Modules/Pay/PayController';
 import Heading from '@/components/heading';
@@ -61,10 +61,12 @@ type OvertimeWeek = {
     shortfall_minutes: number;
     max_minutes: number;
     approved_minutes: number | null;
-    /** The pay type changed that week, so the owner enters the overtime. */
+    /** The pay type changed that week, so someone enters the overtime. */
     needs_entry: boolean;
     can_approve: boolean;
 };
+
+const ownPayNote = 'This is your own pay, so the owner enters it.';
 
 type PartMonth = {
     staff_id: number;
@@ -96,6 +98,7 @@ function OvertimeRow({
     isFinalised: boolean;
 }) {
     const location = useCurrentLocation();
+    const isOwn = week.staff_id === usePage().props.auth.own_staff_id;
     const [isEditing, setIsEditing] = useState(false);
     const start = week.approved_minutes ?? week.worked_minutes ?? 0;
     const [hours, setHours] = useState(String(Math.floor(start / 60)));
@@ -106,7 +109,7 @@ function OvertimeRow({
     const hasOvertime = week.needs_entry
         ? week.counted_minutes > 0
         : (week.worked_minutes ?? 0) > 0;
-    const canApprove = week.can_approve && !isFinalised;
+    const canApprove = week.can_approve && !isFinalised && !isOwn;
 
     const approve = (total: number) =>
         router.put(
@@ -150,11 +153,18 @@ function OvertimeRow({
                 </p>
                 <InputError message={error} />
             </div>
-            {hasOvertime && !week.can_approve && !isDecided && !isFinalised && (
-                <p className="text-muted-foreground">
-                    Approve the week’s records first
-                </p>
+            {hasOvertime && isOwn && !isFinalised && (
+                <p className="text-muted-foreground">{ownPayNote}</p>
             )}
+            {hasOvertime &&
+                !isOwn &&
+                !week.can_approve &&
+                !isDecided &&
+                !isFinalised && (
+                    <p className="text-muted-foreground">
+                        Approve the week’s records first
+                    </p>
+                )}
             {hasOvertime && canApprove && (!isDecided || isEditing) && (
                 <form
                     className="flex flex-wrap items-center gap-2"
@@ -339,6 +349,7 @@ export default function Pay({
     finalised_on: finalisedOn,
 }: Props) {
     const location = useCurrentLocation();
+    const { auth } = usePage().props;
     const money = (pence: number) => formatMoney(pence, location.currency);
     const isMonth = period.type === 'month';
     const [isExporting, setIsExporting] = useState(false);
@@ -472,7 +483,8 @@ export default function Pay({
                         <SectionCard title="Salary for part of a month" isFlush>
                             <ul>
                                 {partMonths.map((person) =>
-                                    finalisedOn ? (
+                                    finalisedOn ||
+                                    person.staff_id === auth.own_staff_id ? (
                                         <li
                                             key={person.staff_id}
                                             className="flex flex-wrap items-center gap-x-4 border-b px-5 py-3 last:border-b-0"
@@ -484,11 +496,18 @@ export default function Pay({
                                                 <p className="text-muted-foreground">
                                                     {person.reason}
                                                 </p>
+                                                {!finalisedOn && (
+                                                    <p className="text-muted-foreground">
+                                                        {ownPayNote}
+                                                    </p>
+                                                )}
                                             </div>
                                             <p className="tabular-nums">
-                                                {money(
-                                                    person.amount_pence ?? 0,
-                                                )}
+                                                {person.amount_pence === null
+                                                    ? 'Not entered yet'
+                                                    : money(
+                                                          person.amount_pence,
+                                                      )}
                                             </p>
                                         </li>
                                     ) : (

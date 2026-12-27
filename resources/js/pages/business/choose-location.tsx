@@ -14,6 +14,17 @@ type Props = {
 };
 
 export default function ChooseLocation({ choices }: Props) {
+    if (choices.length === 0) {
+        return (
+            <div className="px-4 py-6">
+                <Head title="No location" />
+                <p className="rounded-xl border border-dashed p-10 text-center font-medium">
+                    You don’t manage any location yet. Ask the owner.
+                </p>
+            </div>
+        );
+    }
+
     return (
         <>
             <Head title="Choose a location" />

@@ -1,7 +1,7 @@
 import { Form, Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
-import { useClipboard } from '@/hooks/use-clipboard';
 import StaffController from '@/actions/App/Modules/Staff/StaffController';
+import { SentInvite } from '@/components/copy-link';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
 import SectionCard from '@/components/section-card';
@@ -89,10 +89,22 @@ type LocationChoice = {
     pay_types: PayType[];
 };
 
+/** What this person can do with the staff member. */
+type Can = {
+    /** Their details, invite and kiosk. */
+    edit: boolean;
+    change_pay: boolean;
+    /** The owner does this by editing the details. */
+    remove_location: boolean;
+    change_status: boolean;
+};
+
 type Props = {
     staff: StaffMember | null;
     locations: LocationChoice[];
     today: string;
+    /** Not there when adding someone. */
+    can?: Can;
 };
 
 type Errors = Partial<Record<string, string>>;
@@ -173,7 +185,7 @@ function randomPin(): string {
     return String(number % 10 ** PIN_LENGTH).padStart(PIN_LENGTH, '0');
 }
 
-/** Starts with a random PIN, which the owner can replace with their own. */
+/** Starts with a random PIN, which can be replaced with a chosen one. */
 function PinField({
     pin,
     onChange,
@@ -338,7 +350,6 @@ function AppInvite({ staff }: { staff: StaffMember }) {
     const [link, setLink] = useState<string | null>(null);
     const [error, setError] = useState<string>();
     const [isSending, setIsSending] = useState(false);
-    const [copied, copy] = useClipboard();
 
     const send = () => {
         router.post(
@@ -378,28 +389,7 @@ function AppInvite({ staff }: { staff: StaffMember }) {
             {(error || link) && (
                 <>
                     <InputError message={error} />
-                    {link && (
-                        <div className="grid gap-2">
-                            <Label htmlFor="invite-link">
-                                Invite emailed to {staff.email}. You can also
-                                share this link, which is only shown now:
-                            </Label>
-                            <div className="flex gap-2">
-                                <Input
-                                    id="invite-link"
-                                    value={link}
-                                    readOnly
-                                    onFocus={(event) => event.target.select()}
-                                />
-                                <Button
-                                    variant="outline"
-                                    onClick={() => void copy(link)}
-                                >
-                                    {copied ? 'Copied' : 'Copy'}
-                                </Button>
-                            </div>
-                        </div>
-                    )}
+                    {link && <SentInvite email={staff.email} link={link} />}
                 </>
             )}
         </SectionCard>
@@ -559,9 +549,11 @@ function Kiosk({ staff }: { staff: StaffMember }) {
 /** Each location pays them separately. */
 function PayAtLocation({
     pay,
+    canChange,
     onChange,
 }: {
     pay: LocationPay;
+    canChange: boolean;
     onChange: () => void;
 }) {
     return (
@@ -576,6 +568,7 @@ function PayAtLocation({
                       : 'Their pay type, newest first'
             }
             action={
+                canChange &&
                 pay.works_here && (
                     <Button variant="outline" size="sm" onClick={onChange}>
                         {pay.pay_type_id === null
@@ -611,7 +604,77 @@ function PayAtLocation({
     );
 }
 
-export default function StaffForm({ staff, locations, today }: Props) {
+/** For a manager who can’t edit them. */
+function ReadOnlyDetails({
+    staff,
+    locations,
+    canRemove,
+    onRemove,
+}: {
+    staff: StaffMember;
+    locations: LocationChoice[];
+    canRemove: boolean;
+    onRemove: (location: LocationChoice) => void;
+}) {
+    const { auth } = usePage().props;
+    const facts = [
+        ['Job role', staff.job_role],
+        ['Email', staff.email],
+        ['Phone', staff.phone],
+        ['Start date', formatDay(staff.start_date)],
+    ];
+
+    return (
+        <div className="grid min-w-0 gap-4">
+            <SectionCard
+                title="Details"
+                description={
+                    staff.id === auth.own_staff_id
+                        ? 'This is your own record, so the owner changes it.'
+                        : 'They also work at a location you don’t manage, so the owner changes these.'
+                }
+            >
+                <dl className="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
+                    {facts.map(([label, value]) => (
+                        <div key={label} className="contents">
+                            <dt className="text-muted-foreground">{label}</dt>
+                            <dd className="break-words">{value ?? 'None'}</dd>
+                        </div>
+                    ))}
+                </dl>
+            </SectionCard>
+            <SectionCard title="Locations" isFlush>
+                <ul className="divide-y text-sm">
+                    {locations
+                        .filter(({ id }) => staff.location_ids.includes(id))
+                        .map((location) => (
+                            <li
+                                key={location.id}
+                                className="flex items-center justify-between gap-4 px-5 py-3"
+                            >
+                                {location.name}
+                                {canRemove && (
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        aria-label={`Take off this location, ${location.name}`}
+                                        onClick={() => onRemove(location)}
+                                    >
+                                        Take off this location
+                                    </Button>
+                                )}
+                            </li>
+                        ))}
+                </ul>
+            </SectionCard>
+        </div>
+    );
+}
+
+export default function StaffForm({ staff, locations, today, can }: Props) {
+    const { auth } = usePage().props;
+    // The location they are being taken off.
+    const [removing, setRemoving] = useState<LocationChoice | null>(null);
     const [isChangingStatus, setIsChangingStatus] = useState(false);
     // The location whose pay type is being changed.
     const [changingPay, setChangingPay] = useState<LocationPay | null>(null);
@@ -622,16 +685,24 @@ export default function StaffForm({ staff, locations, today }: Props) {
     const [pin, setPin] = useState(randomPin);
 
     if (!staff && locations.length === 0) {
+        const isOwner = auth.user?.is_owner;
+
         return (
             <div className="max-w-2xl px-4 py-6">
                 <Head title="Add staff" />
                 <Heading
                     title="Add staff"
-                    description="Before adding staff, you need at least one active location with a pay type."
+                    description={
+                        isOwner
+                            ? 'Before adding staff, you need at least one active location with a pay type.'
+                            : 'You don’t manage any location yet. Ask the owner.'
+                    }
                 />
-                <Button asChild>
-                    <Link href={locationsIndex()}>Add a location</Link>
-                </Button>
+                {isOwner && (
+                    <Button asChild>
+                        <Link href={locationsIndex()}>Add a location</Link>
+                    </Button>
+                )}
             </div>
         );
     }
@@ -650,7 +721,7 @@ export default function StaffForm({ staff, locations, today }: Props) {
                                 : undefined
                         }
                     />
-                    {staff && (
+                    {staff && can?.change_status && (
                         <Button
                             variant="outline"
                             onClick={() => setIsChangingStatus(true)}
@@ -666,78 +737,99 @@ export default function StaffForm({ staff, locations, today }: Props) {
                         staff && 'xl:grid-cols-2',
                     )}
                 >
-                    <Form
-                        {...(staff
-                            ? StaffController.update.form(staff.id)
-                            : StaffController.store.form())}
-                        options={{ preserveScroll: true }}
-                        className="min-w-0 space-y-4"
-                    >
-                        {({ processing, errors }) => (
-                            <>
-                                <SectionCard title="Details">
-                                    <DetailFields
-                                        staff={staff}
-                                        locations={locations}
-                                        today={today}
-                                        errors={errors}
-                                        locationIds={locationIds}
-                                        onLocationsChange={setLocationIds}
-                                    />
-                                    {staff && (
-                                        <Button disabled={processing}>
-                                            Save details
-                                        </Button>
-                                    )}
-                                </SectionCard>
+                    {staff && !can?.edit ? (
+                        <ReadOnlyDetails
+                            staff={staff}
+                            locations={locations}
+                            canRemove={can?.remove_location ?? false}
+                            onRemove={setRemoving}
+                        />
+                    ) : (
+                        <Form
+                            {...(staff
+                                ? StaffController.update.form(staff.id)
+                                : StaffController.store.form())}
+                            options={{ preserveScroll: true }}
+                            className="min-w-0 space-y-4"
+                        >
+                            {({ processing, errors }) => (
+                                <>
+                                    <SectionCard title="Details">
+                                        <DetailFields
+                                            staff={staff}
+                                            locations={locations}
+                                            today={today}
+                                            errors={errors}
+                                            locationIds={locationIds}
+                                            onLocationsChange={setLocationIds}
+                                        />
+                                        {staff && (
+                                            <Button disabled={processing}>
+                                                Save details
+                                            </Button>
+                                        )}
+                                    </SectionCard>
 
-                                {!staff && (
-                                    <>
-                                        <SectionCard
-                                            title="Pay"
-                                            description={
-                                                locationIds.length === 0
-                                                    ? 'Choose their locations first'
-                                                    : 'Applies from the start date'
-                                            }
-                                        >
-                                            {locations
-                                                .filter(({ id }) =>
-                                                    locationIds.includes(id),
-                                                )
-                                                .map((location) => (
-                                                    <PayTypeField
-                                                        key={location.id}
-                                                        location={location}
-                                                        name={`pay_type_ids[${location.id}]`}
-                                                        label={`Pay type at ${location.name}`}
-                                                        error={
-                                                            (errors as Errors)[
-                                                                `pay_type_ids.${location.id}`
-                                                            ]
-                                                        }
-                                                    />
-                                                ))}
-                                        </SectionCard>
-                                        <SectionCard
-                                            title="Kiosk"
-                                            description="For clocking in on a work tablet"
-                                        >
-                                            <PinField
-                                                pin={pin}
-                                                onChange={setPin}
-                                                error={errors.pin}
-                                                hint="Use this random PIN or type your own 6 digits. Leave it empty for no PIN."
-                                            />
-                                        </SectionCard>
-                                        <Button disabled={processing}>
-                                            Add staff
-                                        </Button>
-                                    </>
-                                )}
-                            </>
-                        )}
-                    </Form>
+                                    {!staff && (
+                                        <>
+                                            <SectionCard
+                                                title="Pay"
+                                                description={
+                                                    !auth.can_manage_pay
+                                                        ? 'Someone who manages pay will choose their pay type'
+                                                        : locationIds.length ===
+                                                            0
+                                                          ? 'Choose their locations first'
+                                                          : 'Applies from the start date'
+                                                }
+                                            >
+                                                {auth.can_manage_pay &&
+                                                    locations
+                                                        .filter(({ id }) =>
+                                                            locationIds.includes(
+                                                                id,
+                                                            ),
+                                                        )
+                                                        .map((location) => (
+                                                            <PayTypeField
+                                                                key={
+                                                                    location.id
+                                                                }
+                                                                location={
+                                                                    location
+                                                                }
+                                                                name={`pay_type_ids[${location.id}]`}
+                                                                label={`Pay type at ${location.name}`}
+                                                                error={
+                                                                    (
+                                                                        errors as Errors
+                                                                    )[
+                                                                        `pay_type_ids.${location.id}`
+                                                                    ]
+                                                                }
+                                                            />
+                                                        ))}
+                                            </SectionCard>
+                                            <SectionCard
+                                                title="Kiosk"
+                                                description="For clocking in on a work tablet"
+                                            >
+                                                <PinField
+                                                    pin={pin}
+                                                    onChange={setPin}
+                                                    error={errors.pin}
+                                                    hint="Use this random PIN or type your own 6 digits. Leave it empty for no PIN."
+                                                />
+                                            </SectionCard>
+                                            <Button disabled={processing}>
+                                                Add staff
+                                            </Button>
+                                        </>
+                                    )}
+                                </>
+                            )}
+                        </Form>
+                    )}
 
                     {staff && (
                         <div className="grid min-w-0 gap-4">
@@ -745,11 +837,14 @@ export default function StaffForm({ staff, locations, today }: Props) {
                                 <PayAtLocation
                                     key={pay.location_id}
                                     pay={pay}
+                                    canChange={can?.change_pay ?? false}
                                     onChange={() => setChangingPay(pay)}
                                 />
                             ))}
-                            <AppInvite staff={staff} />
-                            {staff.is_active && <Kiosk staff={staff} />}
+                            {can?.edit && <AppInvite staff={staff} />}
+                            {can?.edit && staff.is_active && (
+                                <Kiosk staff={staff} />
+                            )}
                         </div>
                     )}
                 </div>
@@ -835,6 +930,58 @@ export default function StaffForm({ staff, locations, today }: Props) {
                                                 }
                                             >
                                                 Save
+                                            </Button>
+                                        </DialogFooter>
+                                    </>
+                                )}
+                            </Form>
+                        </DialogContent>
+                    )}
+                </Dialog>
+            )}
+
+            {staff && (
+                <Dialog
+                    open={removing !== null}
+                    onOpenChange={(open) => !open && setRemoving(null)}
+                >
+                    {removing && (
+                        <DialogContent>
+                            <DialogHeader>
+                                <DialogTitle>
+                                    Take {staff.name} off {removing.name}?
+                                </DialogTitle>
+                                <DialogDescription>
+                                    They can’t clock in or be given shifts there
+                                    any more, and pay there stops after today.
+                                    Their history is kept.
+                                </DialogDescription>
+                            </DialogHeader>
+                            <Form
+                                {...StaffController.removeLocation.form({
+                                    staff: staff.id,
+                                    location: removing.id,
+                                })}
+                            >
+                                {({ processing, errors }) => (
+                                    <>
+                                        <InputError
+                                            message={
+                                                (errors as Errors).location
+                                            }
+                                            className="mb-4"
+                                        />
+                                        <DialogFooter>
+                                            <DialogClose asChild>
+                                                <Button
+                                                    type="button"
+                                                    variant="secondary"
+                                                >
+                                                    Cancel
+                                                </Button>
+                                            </DialogClose>
+                                            <Button disabled={processing}>
+                                                Take off this location
                                             </Button>
                                         </DialogFooter>
                                     </>

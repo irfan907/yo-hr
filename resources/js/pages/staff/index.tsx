@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import Heading from '@/components/heading';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -39,6 +39,7 @@ export default function StaffIndex({
     hasStaff,
 }: Props) {
     const getInitials = useInitials();
+    const isOwner = usePage().props.auth.user?.is_owner;
     const [search, setSearch] = useState(filters.search);
 
     const applyFilters = (changes: Partial<Filters>) => {
@@ -57,7 +58,11 @@ export default function StaffIndex({
                 <div className="flex items-start justify-between gap-4">
                     <Heading
                         title="Staff"
-                        description="Everyone who works shifts, including managers"
+                        description={
+                            isOwner
+                                ? 'Everyone who works shifts, including managers'
+                                : 'Everyone who works at the locations you manage'
+                        }
                     />
                     <Button asChild>
                         <Link href={create()}>Add staff</Link>

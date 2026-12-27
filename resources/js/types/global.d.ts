@@ -13,7 +13,7 @@ declare module '@inertiajs/core' {
             brand: { name: string; logoUrl: string | null };
             auth: Auth;
             location: CurrentLocation | null;
-            /** Every active location, to switch between. */
+            /** Every active location this person can open, to switch between. */
             locationChoices: { id: number; name: string }[];
             hasTestTools: boolean;
             sidebarOpen: boolean;

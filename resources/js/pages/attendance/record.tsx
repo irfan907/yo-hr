@@ -1,4 +1,4 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import RecordsController from '@/actions/App/Modules/Attendance/RecordsController';
 import Heading from '@/components/heading';
@@ -283,15 +283,14 @@ export default function Record({
     otherLocations,
 }: Props) {
     const location = useCurrentLocation();
+    const isOwn = record.staff_id === usePage().props.auth.own_staff_id;
     const [isMoving, setIsMoving] = useState(false);
     const [editing, setEditing] = useState<'times' | 'reopen' | null>(null);
     const [answering, setAnswering] = useState<OpenRequest | null>(null);
     const [error, setError] = useState<string>();
     const status = record.status?.value;
-    const isLocked =
-        status === 'approved' ||
-        status === 'rejected' ||
-        finalisedProblem !== null;
+    const canChange = !isOwn && finalisedProblem === null;
+    const isOpen = canChange && status !== 'approved' && status !== 'rejected';
 
     const answerEarlyStart = (counts: boolean) =>
         router.put(
@@ -389,16 +388,18 @@ export default function Record({
                                         </p>
                                     )}
                                 </div>
-                                <Button
-                                    variant="outline"
-                                    onClick={() => setAnswering(request)}
-                                >
-                                    Answer
-                                </Button>
+                                {!isOwn && (
+                                    <Button
+                                        variant="outline"
+                                        onClick={() => setAnswering(request)}
+                                    >
+                                        Answer
+                                    </Button>
+                                )}
                             </div>
                         ))}
 
-                        {record.early_minutes > 0 && !isLocked && (
+                        {record.early_minutes > 0 && isOpen && (
                             <div className="space-y-3 rounded-xl border bg-card p-5 text-sm">
                                 <p>
                                     <span className="font-medium">
@@ -437,7 +438,7 @@ export default function Record({
                             </div>
                         )}
 
-                        {editing === 'times' && !isLocked && (
+                        {editing === 'times' && isOpen && (
                             <Correction
                                 record={record}
                                 onClose={() => setEditing(null)}
@@ -464,7 +465,7 @@ export default function Record({
                             {editing === null && (
                                 <div className="space-y-2">
                                     <div className="flex flex-wrap gap-2">
-                                        {!isLocked && (
+                                        {isOpen && (
                                             <>
                                                 <Button
                                                     onClick={approve}
@@ -494,17 +495,16 @@ export default function Record({
                                                 )}
                                             </>
                                         )}
-                                        {status === 'approved' &&
-                                            !finalisedProblem && (
-                                                <Button
-                                                    variant="outline"
-                                                    onClick={() =>
-                                                        setEditing('reopen')
-                                                    }
-                                                >
-                                                    Reopen
-                                                </Button>
-                                            )}
+                                        {status === 'approved' && canChange && (
+                                            <Button
+                                                variant="outline"
+                                                onClick={() =>
+                                                    setEditing('reopen')
+                                                }
+                                            >
+                                                Reopen
+                                            </Button>
+                                        )}
                                         <Button variant="ghost" asChild>
                                             <Link
                                                 href={index(location.id, {
@@ -515,12 +515,19 @@ export default function Record({
                                             </Link>
                                         </Button>
                                     </div>
+                                    {isOwn && (
+                                        <p className="text-sm text-muted-foreground">
+                                            This is your own record, so the
+                                            owner approves it and makes any
+                                            changes.
+                                        </p>
+                                    )}
                                     {finalisedProblem && (
                                         <p className="text-sm text-muted-foreground">
                                             {finalisedProblem}
                                         </p>
                                     )}
-                                    {!isLocked && approvalProblem && (
+                                    {isOpen && approvalProblem && (
                                         <p className="text-sm text-muted-foreground">
                                             {approvalProblem}
                                         </p>
@@ -535,7 +542,7 @@ export default function Record({
                         {photos.length > 0 && (
                             <SectionCard
                                 title="Kiosk photos"
-                                description="Deleted when you finalise payroll for this day, or after 90 days"
+                                description="Deleted when payroll is finalised for this day, or after 90 days"
                             >
                                 <ul className="flex flex-wrap gap-4">
                                     {photos.map((photo) => (

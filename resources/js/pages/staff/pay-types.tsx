@@ -42,6 +42,8 @@ type PayType = {
     paid_break_minutes: number;
     paid_break_rules: { starts_on: string; paid_break_minutes: number }[];
     used_by: string[];
+    /** The manager looking at it is or was on it, so they can’t change it. */
+    is_own: boolean;
 };
 
 /** A pay type at another location, to copy. */
@@ -495,6 +497,12 @@ export default function PayTypes({ payTypes, elsewhere, kinds, today }: Props) {
                                             Used by {payType.used_by.join(', ')}
                                         </p>
                                     )}
+                                    {payType.is_own && (
+                                        <p className="text-sm text-muted-foreground">
+                                            This is your own pay type, so the
+                                            owner changes its amounts.
+                                        </p>
+                                    )}
                                 </div>
                                 <Form
                                     {...PayTypesController.updateStatus.form({
@@ -507,17 +515,19 @@ export default function PayTypes({ payTypes, elsewhere, kinds, today }: Props) {
                                     {({ errors, processing }) => (
                                         <>
                                             <div className="flex gap-2">
-                                                <Button
-                                                    type="button"
-                                                    variant="outline"
-                                                    size="sm"
-                                                    aria-label={`Edit ${payType.name}`}
-                                                    onClick={() =>
-                                                        setEditing(payType)
-                                                    }
-                                                >
-                                                    Edit
-                                                </Button>
+                                                {!payType.is_own && (
+                                                    <Button
+                                                        type="button"
+                                                        variant="outline"
+                                                        size="sm"
+                                                        aria-label={`Edit ${payType.name}`}
+                                                        onClick={() =>
+                                                            setEditing(payType)
+                                                        }
+                                                    >
+                                                        Edit
+                                                    </Button>
+                                                )}
                                                 <input
                                                     type="hidden"
                                                     name="is_active"

@@ -21,6 +21,7 @@ export type OpenRequest = {
     type: string;
     /** Accepting it sets a clock-in or clock-out time. */
     sets_time: boolean;
+    staff_id: number;
     staff: string;
     day: string;
     time: string | null;
