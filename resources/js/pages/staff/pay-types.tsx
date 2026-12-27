@@ -1,4 +1,4 @@
-import { Form, Head, usePage } from '@inertiajs/react';
+import { Form, Head } from '@inertiajs/react';
 import { useState } from 'react';
 import PayTypesController from '@/actions/App/Modules/Staff/PayTypesController';
 import Heading from '@/components/heading';
@@ -23,9 +23,11 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { useCurrentLocation } from '@/hooks/use-current-location';
 import { formatAmounts, formatDay } from '@/lib/format';
 import type { Amounts } from '@/lib/format';
 import { index } from '@/routes/pay-types';
+import type { CurrentLocation } from '@/types';
 
 type PayType = {
     id: number;
@@ -42,8 +44,18 @@ type PayType = {
     used_by: string[];
 };
 
+/** A pay type at another location, to copy. */
+type OtherPayType = {
+    id: number;
+    name: string;
+    location: string;
+    currency: string;
+    rate: Amounts | null;
+};
+
 type Props = {
     payTypes: PayType[];
+    elsewhere: OtherPayType[];
     kinds: { value: string; label: string; amounts: (keyof Amounts)[] }[];
     today: string;
 };
@@ -93,7 +105,8 @@ function PayTypeForm({
     today: string;
     onSaved: () => void;
 }) {
-    const { currency } = usePage().props;
+    const location = useCurrentLocation();
+    const { currency } = location;
     const [kind, setKind] = useState(payType?.kind ?? kinds[0].value);
     const needed = kinds.find(({ value }) => value === kind)?.amounts ?? [];
     const [breakMinutes, setBreakMinutes] = useState(
@@ -105,8 +118,11 @@ function PayTypeForm({
     return (
         <Form
             {...(payType
-                ? PayTypesController.update.form(payType.id)
-                : PayTypesController.store.form())}
+                ? PayTypesController.update.form({
+                      location: location.id,
+                      payType: payType.id,
+                  })
+                : PayTypesController.store.form(location.id))}
             options={{ preserveScroll: true }}
             onSuccess={onSaved}
             className="space-y-6"
@@ -304,8 +320,89 @@ function PayTypeForm({
     );
 }
 
-export default function PayTypes({ payTypes, kinds, today }: Props) {
-    const { currency } = usePage().props;
+/** Starts a new pay type here with the amounts another location has today. */
+function CopyForm({
+    elsewhere,
+    onSaved,
+}: {
+    elsewhere: OtherPayType[];
+    onSaved: () => void;
+}) {
+    const location = useCurrentLocation();
+    const [chosenId, setChosenId] = useState('');
+    const chosen = elsewhere.find(({ id }) => String(id) === chosenId);
+
+    return (
+        <Form
+            {...PayTypesController.copy.form(location.id)}
+            options={{ preserveScroll: true }}
+            onSuccess={onSaved}
+            className="space-y-6"
+        >
+            {({ processing, errors }) => (
+                <>
+                    <div className="grid gap-2">
+                        <Label htmlFor="copy_pay_type_id">Pay type</Label>
+                        <Select
+                            name="pay_type_id"
+                            value={chosenId}
+                            onValueChange={setChosenId}
+                            required
+                        >
+                            <SelectTrigger
+                                id="copy_pay_type_id"
+                                className="w-full"
+                            >
+                                <SelectValue placeholder="Choose a pay type" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {elsewhere.map((payType) => (
+                                    <SelectItem
+                                        key={payType.id}
+                                        value={String(payType.id)}
+                                        disabled={payType.rate === null}
+                                    >
+                                        {payType.name}
+                                        <span className="text-muted-foreground">
+                                            {payType.location}
+                                        </span>
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        {chosen && (
+                            <p className="text-sm text-muted-foreground">
+                                {chosen.location}:{' '}
+                                {formatAmounts(chosen.rate, chosen.currency)}
+                            </p>
+                        )}
+                        {chosen && chosen.currency !== location.currency && (
+                            <p className="text-sm">
+                                {chosen.location} uses {chosen.currency} and{' '}
+                                {location.name} uses {location.currency}. The
+                                amounts are copied as they are, not converted.
+                            </p>
+                        )}
+                        <InputError message={errors.pay_type_id} />
+                    </div>
+                    <DialogFooter>
+                        <DialogClose asChild>
+                            <Button type="button" variant="secondary">
+                                Cancel
+                            </Button>
+                        </DialogClose>
+                        <Button disabled={processing || !chosen}>Copy</Button>
+                    </DialogFooter>
+                </>
+            )}
+        </Form>
+    );
+}
+
+export default function PayTypes({ payTypes, elsewhere, kinds, today }: Props) {
+    const location = useCurrentLocation();
+    const { currency } = location;
+    const [isCopying, setIsCopying] = useState(false);
     const [editing, setEditing] = useState<PayType | 'new' | null>(null);
 
     return (
@@ -313,14 +410,24 @@ export default function PayTypes({ payTypes, kinds, today }: Props) {
             <Head title="Pay types" />
 
             <div className="px-4 py-6">
-                <div className="flex items-start justify-between gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-x-4 max-sm:mb-4">
                     <Heading
                         title="Pay types"
                         description="What each group of staff is paid, and which breaks are paid"
                     />
-                    <Button onClick={() => setEditing('new')}>
-                        Add pay type
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                        {elsewhere.length > 0 && (
+                            <Button
+                                variant="outline"
+                                onClick={() => setIsCopying(true)}
+                            >
+                                Copy from another location
+                            </Button>
+                        )}
+                        <Button onClick={() => setEditing('new')}>
+                            Add pay type
+                        </Button>
+                    </div>
                 </div>
 
                 {payTypes.length === 0 ? (
@@ -390,9 +497,10 @@ export default function PayTypes({ payTypes, kinds, today }: Props) {
                                     )}
                                 </div>
                                 <Form
-                                    {...PayTypesController.updateStatus.form(
-                                        payType.id,
-                                    )}
+                                    {...PayTypesController.updateStatus.form({
+                                        location: location.id,
+                                        payType: payType.id,
+                                    })}
                                     options={{ preserveScroll: true }}
                                     className="space-y-2"
                                 >
@@ -444,6 +552,23 @@ export default function PayTypes({ payTypes, kinds, today }: Props) {
                 )}
             </div>
 
+            <Dialog open={isCopying} onOpenChange={setIsCopying}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Copy from another location</DialogTitle>
+                        <DialogDescription>
+                            {location.name} gets its own copy with today’s
+                            amounts. After that the two are separate, so
+                            changing one doesn’t change the other.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <CopyForm
+                        elsewhere={elsewhere}
+                        onSaved={() => setIsCopying(false)}
+                    />
+                </DialogContent>
+            </Dialog>
+
             <Dialog
                 open={editing !== null}
                 onOpenChange={(open) => !open && setEditing(null)}
@@ -473,6 +598,6 @@ export default function PayTypes({ payTypes, kinds, today }: Props) {
     );
 }
 
-PayTypes.layout = {
-    breadcrumbs: [{ title: 'Pay types', href: index() }],
-};
+PayTypes.layout = ({ location }: { location: CurrentLocation }) => ({
+    breadcrumbs: [{ title: 'Pay types', href: index(location.id) }],
+});

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\Currency;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -19,9 +20,10 @@ use Illuminate\Database\Eloquent\Relations\HasManyThrough;
  * @property int $missed_clock_out_minutes
  * @property bool $auto_approves_records finished records with nothing to check
  * @property bool $takes_kiosk_photos
+ * @property Currency $currency
  * @property bool $is_active
  */
-#[Fillable(['name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres', 'late_after_minutes', 'earliest_clock_in_minutes', 'missed_clock_out_minutes', 'auto_approves_records', 'takes_kiosk_photos', 'is_active'])]
+#[Fillable(['name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres', 'late_after_minutes', 'earliest_clock_in_minutes', 'missed_clock_out_minutes', 'auto_approves_records', 'takes_kiosk_photos', 'currency', 'is_active'])]
 class Location extends Model
 {
     public const LONGEST_EARLY_CLOCK_IN_MINUTES = 240;
@@ -39,10 +41,11 @@ class Location extends Model
         'missed_clock_out_minutes' => 120,
         'auto_approves_records' => false,
         'takes_kiosk_photos' => true,
+        'currency' => 'GBP',
     ];
 
     /**
-     * These three also check that a shift, record or photo in an admin address belongs to its location.
+     * These four also check that a shift, record, photo or pay type in an admin address belongs to its location.
      *
      * @return HasMany<Shift, $this>
      */
@@ -57,6 +60,14 @@ class Location extends Model
     public function records(): HasMany
     {
         return $this->hasMany(AttendanceRecord::class);
+    }
+
+    /**
+     * @return HasMany<PayType, $this>
+     */
+    public function payTypes(): HasMany
+    {
+        return $this->hasMany(PayType::class);
     }
 
     /**
@@ -95,6 +106,7 @@ class Location extends Model
             'missed_clock_out_minutes' => 'integer',
             'auto_approves_records' => 'boolean',
             'takes_kiosk_photos' => 'boolean',
+            'currency' => Currency::class,
             'is_active' => 'boolean',
         ];
     }

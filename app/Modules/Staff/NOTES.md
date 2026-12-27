@@ -6,14 +6,20 @@ The owner sets up pay types and staff records, assigns people to locations and k
 
 ## How it works
 
-1. A pay type is hourly, fixed salary, or salary + overtime. It holds the rate or salary and the paid break minutes, for everyone on it.
-2. A pay type's amounts are lines in `pay_rates`, and a person's pay types are lines in `staff_pay_types`. A line applies from `starts_on` until the next one.
-3. `Staff::payTypeOn($day)`, `Staff::payRateOn($day)` and `PayType::paidBreakMinutesOn($day)` give the values for a day. The first line also covers earlier days.
-4. The owner sends an invite. The email links to a web page that opens the staff app, or the link can be pasted into the app.
-5. The person chooses a password in the app and gets a token. The token is sent with every request.
+1. Staff are one shared list. Pay types belong to one location, and so does each line of a person's pay history.
+2. A pay type is hourly, fixed salary, or salary + overtime. It holds the rate or salary and the paid break minutes, for everyone on it.
+3. A pay type's amounts are lines in `pay_rates`, and a person's pay types are lines in `staff_pay_types`. A line applies from `starts_on` until the next one.
+4. `Staff::payTypeOn($day, $locationId)`, `Staff::payRateOn($day, $locationId)` and `PayType::paidBreakMinutesOn($day)` give the values for a day. The first line at a location also covers earlier days.
+5. The owner sends an invite. The email links to a web page that opens the staff app, or the link can be pasted into the app.
+6. The person chooses a password in the app and gets a token. The token is sent with every request.
 
 ## Rules
 
+- Someone new needs a pay type for each of their locations. If a location is added later, its pay type is chosen on their page, and Hours and pay lists their work there as left out until then.
+- Taking someone off a location ends their pay there after today, with a line that has no pay type. Planned pay changes there are removed. Putting them back the same day keeps their pay, but planned changes must be added again.
+- Correcting a start date also moves the pay lines that began on it.
+- Pay can't change from a day inside or before a finalised payroll.
+- A pay type can be copied from another location, with today's amounts. After that the two are separate. Names are unique within a location.
 - Hourly rates start on any day, contracted hours and overtime rates on a Monday, salary on the 1st of a month.
 - Someone can change pay type on any day. This clears any part-month salary already entered for the months it affects, so the owner enters it again.
 - A pay type needs its amounts before anyone can be given it. Until someone is on it, changing the amounts replaces them.
@@ -48,7 +54,7 @@ With a staff token: `GET /api/me`, `POST /api/logout`
 ## Files
 
 - StaffController.php: staff list, record, pay changes and status
-- PayTypesController.php: the pay types screen
+- PayTypesController.php: a location's pay types screen
 - StaffLoginService.php: invites, sign-in, password reset and ending access
 - StaffAppController.php: the app routes above
 - StaffPagesController.php: public web pages opened from invite and reset emails
@@ -62,7 +68,7 @@ With a staff token: `GET /api/me`, `POST /api/logout`
 - Business: staff are assigned to locations.
 - Rota: deactivating someone lists their future shifts, then removes them. A location can't be taken off someone with future shifts there.
 - Attendance (step 7) must block deactivating someone who is clocked in.
-- `ChangeLog::record()` is the one shared log. Every module uses it. `location_id` is set only for changes to a location or its rota.
+- `ChangeLog::record()` is the one shared log. Every module uses it. `location_id` is set only for what the location's History page shows: the location, its rota and finalised payrolls. Pay is left out.
 
 ## Decisions
 

@@ -9,6 +9,7 @@ use App\Models\PayRate;
 use App\Models\PayType;
 use App\Models\Staff;
 use App\Models\StaffPayType;
+use App\Modules\Pay\PayService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -16,28 +17,94 @@ use Illuminate\Validation\ValidationException;
 
 class StaffService
 {
+    public function __construct(private PayService $payService) {}
+
     /**
+     * Someone new works at the location of each pay type they are given.
+     *
      * @param  array<string, mixed>  $details
-     * @param  list<int>  $locationIds
+     * @param  list<PayType>  $payTypes
      */
-    public function add(array $details, array $locationIds, PayType $payType): Staff
+    public function add(array $details, array $payTypes): Staff
     {
-        return DB::transaction(function () use ($details, $locationIds, $payType) {
+        return DB::transaction(function () use ($details, $payTypes) {
             $staff = Staff::query()->create($details);
-            $staff->locations()->sync($locationIds);
-            $this->changePayType($staff, $payType, $staff->start_date);
+            $staff->locations()->sync(array_column($payTypes, 'location_id'));
+
+            foreach ($payTypes as $payType) {
+                $this->changePayType($staff, $payType, $staff->start_date);
+            }
 
             return $staff;
         });
     }
 
     /**
-     * Put someone on a pay type until their next change, or correct the line that starts on the same day.
+     * Save someone's details and locations. Pay at a location they no longer work at stops after today.
+     *
+     * @param  array<string, mixed>  $details
+     * @param  list<int>  $locationIds
+     */
+    public function update(Staff $staff, array $details, array $locationIds): void
+    {
+        DB::transaction(function () use ($staff, $details, $locationIds) {
+            $oldStart = $staff->start_date;
+            $staff->update($details);
+            $changes = $staff->locations()->sync($locationIds);
+
+            if (! $staff->start_date->isSameDay($oldStart)) {
+                $this->moveFirstPay($staff, $oldStart);
+            }
+
+            foreach ($changes['detached'] as $locationId) {
+                $this->stopPay($staff, (int) $locationId);
+            }
+
+            // Taken off by mistake today and put back, so the pay never stops.
+            $staff->payHistory()->whereIn('location_id', $changes['attached'])->whereNull('pay_type_id')->whereDate('starts_on', '>', today())->delete();
+        });
+
+        $staff->unsetRelation('payHistory')->unsetRelation('locations');
+    }
+
+    /**
+     * Pay that began on the start date still does after the start date is corrected.
+     */
+    private function moveFirstPay(Staff $staff, CarbonImmutable $oldStart): void
+    {
+        foreach ($staff->payHistory()->get()->groupBy('location_id') as $lines) {
+            $first = $lines->firstOrFail();
+            $next = $lines->get(1);
+
+            if ($first->starts_on->isSameDay($oldStart) && ($next === null || $next->starts_on->gt($staff->start_date))) {
+                $first->update(['starts_on' => $staff->start_date]);
+            }
+        }
+    }
+
+    private function stopPay(Staff $staff, int $locationId): void
+    {
+        $tomorrow = today()->toImmutable()->addDay();
+        $lines = $staff->payHistory()->where('location_id', $locationId)->with('payType')->get();
+        $current = $lines->last(fn (StaffPayType $line) => $line->starts_on->lt($tomorrow));
+        $staff->payHistory()->where('location_id', $locationId)->whereDate('starts_on', '>=', $tomorrow)->delete();
+
+        if (! $current?->payType) {
+            return;
+        }
+
+        $staff->payHistory()->create(['location_id' => $locationId, 'pay_type_id' => null, 'starts_on' => $tomorrow]);
+        ChangeLog::record($staff, 'pay stopped', ['pay_type' => $current->payType->name], ['pay_type' => null, 'starts_on' => $tomorrow->toDateString()]);
+        $this->clearPartMonthSalaries($staff, $locationId, $tomorrow, null);
+    }
+
+    /**
+     * Put someone on a pay type at its location until their next change there, or correct the line that starts on the same day.
      * It can start on any day. PayService asks the owner for a salary or overtime it can't split.
      */
     public function changePayType(Staff $staff, PayType $payType, CarbonImmutable $startsOn): void
     {
-        $history = $staff->payHistory()->with('payType')->get();
+        $history = $staff->payHistory()->where('location_id', $payType->location_id)->with('payType')->get();
         $previous = $history->last(fn (StaffPayType $line) => $line->starts_on->lt($startsOn));
         $sameDay = $history->first(fn (StaffPayType $line) => $line->starts_on->isSameDay($startsOn));
         $next = $history->first(fn (StaffPayType $line) => $line->starts_on->gt($startsOn));
@@ -51,16 +118,21 @@ class StaffService
             $this->refuse('They are already on this pay type then.');
         }
 
+        // Someone's first pay here changes nothing that was already paid.
+        if ($history->isNotEmpty() && $problem = $this->payService->payChangeProblem($payType->location_id, $startsOn)) {
+            $this->refuse($problem);
+        }
+
         DB::transaction(function () use ($staff, $payType, $startsOn, $sameDay, $replaced, $next) {
-            $line = $sameDay ?? $staff->payHistory()->make(['starts_on' => $startsOn]);
+            $line = $sameDay ?? $staff->payHistory()->make(['location_id' => $payType->location_id, 'starts_on' => $startsOn]);
             $line->fill(['pay_type_id' => $payType->id])->save();
             ChangeLog::record(
                 $staff,
                 $sameDay ? 'pay type corrected' : 'pay type changed',
-                $replaced ? ['pay_type' => $replaced->payType->name] : null,
+                $replaced ? ['pay_type' => $replaced->payType?->name] : null,
                 ['pay_type' => $payType->name, 'starts_on' => $startsOn->toDateString()],
             );
-            $this->clearPartMonthSalaries($staff, $startsOn, $next?->starts_on);
+            $this->clearPartMonthSalaries($staff, $payType->location_id, $startsOn, $next?->starts_on);
         });
 
         $staff->unsetRelation('payHistory');
@@ -93,6 +165,7 @@ class StaffService
                 $this->refuse("The first amounts start on {$history->firstOrFail()->starts_on->format('j M Y')}. Choose that day or later.");
             }
 
+            $this->refuseIfPaid($payType, $startsOn);
             $this->checkStartDate($previous, $amounts, $startsOn);
             $oldAmounts = ($sameDay ?? $previous)?->only(PayRate::AMOUNTS);
 
@@ -117,6 +190,7 @@ class StaffService
             return;
         }
 
+        $this->refuseIfPaid($payType, $startsOn, 'paid_break_starts_on');
         $old = $rules->isEmpty() ? null : ['paid_break_minutes' => $payType->paidBreakMinutesOn($startsOn)];
         $rule = $rules->first(fn (PaidBreakRule $rule) => $rule->starts_on->isSameDay($startsOn))
             ?? $payType->paidBreakRules()->make(['starts_on' => $startsOn]);
@@ -138,7 +212,7 @@ class StaffService
             ->with('payHistory.payType')
             ->orderBy('name')
             ->get()
-            ->filter(fn (Staff $staff) => $staff->payTypeOn(today())?->id === $payType->id
+            ->filter(fn (Staff $staff) => $staff->payTypeOn(today(), $payType->location_id)?->id === $payType->id
                 || $staff->payHistory->contains(fn (StaffPayType $line) => $line->pay_type_id === $payType->id && $line->starts_on->isFuture()))
             ->pluck('name')
             ->all());
@@ -147,9 +221,10 @@ class StaffService
     /**
      * Salaries the owner entered for part of a month, in the months this change affects.
      */
-    private function clearPartMonthSalaries(Staff $staff, CarbonImmutable $from, ?CarbonImmutable $until): void
+    private function clearPartMonthSalaries(Staff $staff, int $locationId, CarbonImmutable $from, ?CarbonImmutable $until): void
     {
         $salaries = PartMonthSalary::query()
+            ->where('location_id', $locationId)
             ->where('staff_id', $staff->id)
             ->whereDate('month_starts_on', '>=', $from->startOfMonth())
             ->when($until, fn (Builder $query) => $query->whereDate('month_starts_on', '<=', $until))
@@ -216,8 +291,18 @@ class StaffService
         }
     }
 
-    private function refuse(string $message): never
+    /**
+     * A pay type nobody is on has never been part of a payroll.
+     */
+    private function refuseIfPaid(PayType $payType, CarbonImmutable $startsOn, string $field = 'starts_on'): void
     {
-        throw ValidationException::withMessages(['starts_on' => $message]);
+        if ($payType->staffLines()->exists() && $problem = $this->payService->payChangeProblem($payType->location_id, $startsOn)) {
+            $this->refuse($problem, $field);
+        }
+    }
+
+    private function refuse(string $message, string $field = 'starts_on'): never
+    {
+        throw ValidationException::withMessages([$field => $message]);
     }
 }

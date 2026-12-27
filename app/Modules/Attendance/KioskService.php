@@ -151,12 +151,12 @@ class KioskService
     }
 
     /**
-     * Delete the photos of every record in these days, rejected ones too. This can't be undone.
+     * Delete the photos of a location's records in these days, rejected ones too. This can't be undone.
      */
-    public function deletePhotos(CarbonImmutable $from, CarbonImmutable $to): int
+    public function deletePhotos(Location $location, CarbonImmutable $from, CarbonImmutable $to): int
     {
         return $this->deleteEach(AttendancePhoto::query()
-            ->whereRelation('attendanceRecord', fn ($query) => $query->whereDate('day', '>=', $from)->whereDate('day', '<=', $to))
+            ->whereRelation('attendanceRecord', fn ($query) => $query->where('location_id', $location->id)->whereDate('day', '>=', $from)->whereDate('day', '<=', $to))
             ->get());
     }
 

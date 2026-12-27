@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-use App\Enums\Currency;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Storage;
@@ -11,9 +10,8 @@ use Illuminate\Support\Facades\Storage;
  * @property string $brand_name
  * @property string|null $logo_path
  * @property string $brand_colour
- * @property Currency $currency
  */
-#[Fillable(['brand_name', 'logo_path', 'brand_colour', 'currency'])]
+#[Fillable(['brand_name', 'logo_path', 'brand_colour'])]
 class BusinessSetting extends Model
 {
     /**
@@ -23,7 +21,6 @@ class BusinessSetting extends Model
      */
     protected $attributes = [
         'brand_colour' => '#1d4ed8',
-        'currency' => 'GBP',
     ];
 
     protected static function booted(): void
@@ -69,7 +66,6 @@ class BusinessSetting extends Model
     protected function casts(): array
     {
         return [
-            'currency' => Currency::class,
         ];
     }
 }

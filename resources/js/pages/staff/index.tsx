@@ -24,7 +24,7 @@ type Props = {
         job_role: string | null;
         is_active: boolean;
         locations: string[];
-        pay_type: string | null;
+        pay_types: string[];
         invite_status: string;
     }[];
     locations: { id: number; name: string }[];
@@ -172,7 +172,11 @@ export default function StaffIndex({
                                                 {person.locations.join(', ')}
                                             </span>
                                             <span className="mt-auto flex justify-between gap-4 text-muted-foreground">
-                                                <span>{person.pay_type}</span>
+                                                <span>
+                                                    {person.pay_types.join(
+                                                        ', ',
+                                                    )}
+                                                </span>
                                                 <span>
                                                     {person.invite_status}
                                                 </span>

@@ -141,7 +141,7 @@ export default function Attendance({ period, filters, staff, records }: Props) {
                         </Button>
                         <Button variant="outline" asChild>
                             <Link
-                                href={pay({
+                                href={pay(location.id, {
                                     query: {
                                         period: period.type,
                                         date: period.from,

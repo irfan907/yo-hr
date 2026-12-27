@@ -144,6 +144,10 @@ class RequestService
         $shift = $this->shiftsWithoutRecord($request->staff, $request->day, $request->location_id)->first()
             ?? throw ValidationException::withMessages(['time' => "{$request->staff->name} has no shift or record that day. Add the shift to the rota first."]);
 
+        if ($problem = $this->payService->finalisedProblem($shift->location, $shift->day)) {
+            throw ValidationException::withMessages(['time' => $problem]);
+        }
+
         $record = AttendanceRecord::query()->create([
             'staff_id' => $shift->staff_id,
             'location_id' => $shift->location_id,

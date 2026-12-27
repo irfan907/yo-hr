@@ -367,27 +367,34 @@ class AttendanceService
     }
 
     /**
-     * For staff: how much overtime they worked and what the owner decided.
+     * For staff: how much overtime they worked and what was decided. Each location has its own, added together here.
      *
      * @return array{minutes: int, status: string, approved_minutes: int|null}|null
      */
     private function describeOvertime(Staff $staff, CarbonImmutable $monday): ?array
     {
-        $week = $this->payService->weekOvertime($staff, $monday);
-        // When the pay type changed that week, the owner decides the overtime.
-        $minutes = $week['worked_minutes'] ?? $week['approved_minutes'] ?? 0;
+        $weeks = Location::query()
+            ->whereKey($staff->payHistory->pluck('location_id')->unique())
+            ->get()
+            ->map(fn (Location $location) => $this->payService->weekOvertime($location, $staff, $monday))
+            // When the pay type changed that week, the overtime is whatever is entered.
+            ->map(fn (?array $week) => ['minutes' => $week['worked_minutes'] ?? $week['approved_minutes'] ?? 0, 'approved_minutes' => $week['approved_minutes'] ?? null])
+            ->where('minutes', '>', 0);
 
-        if (! $week || $minutes === 0) {
+        if ($weeks->isEmpty()) {
             return null;
         }
 
+        $minutes = (int) $weeks->sum('minutes');
+        $approved = $weeks->contains('approved_minutes', null) ? null : (int) $weeks->sum('approved_minutes');
+
         return [
             'minutes' => $minutes,
-            'approved_minutes' => $week['approved_minutes'],
+            'approved_minutes' => $approved,
             'status' => match (true) {
-                $week['approved_minutes'] === null => 'Waiting',
-                $week['approved_minutes'] === 0 => 'Not approved',
-                $week['approved_minutes'] < $minutes => 'Partly approved',
+                $approved === null => 'Waiting',
+                $approved === 0 => 'Not approved',
+                $approved < $minutes => 'Partly approved',
                 default => 'Approved',
             },
         ];

@@ -46,23 +46,9 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::delete('staff/{staff}/pin', [StaffController::class, 'removePin'])->name('staff.pin.destroy');
     Route::put('staff/{staff}/kiosk-mode', [StaffController::class, 'updateKioskMode'])->name('staff.kiosk-mode');
     Route::patch('staff/{staff}/status', [StaffController::class, 'updateStatus'])->name('staff.status');
-
-    Route::get('pay-types', [PayTypesController::class, 'index'])->name('pay-types.index');
-    Route::post('pay-types', [PayTypesController::class, 'store'])->name('pay-types.store');
-    Route::put('pay-types/{payType}', [PayTypesController::class, 'update'])->name('pay-types.update');
-    Route::patch('pay-types/{payType}/status', [PayTypesController::class, 'updateStatus'])->name('pay-types.status');
 });
 
-// Pay
-Route::middleware('auth')->prefix('admin')->group(function () {
-    Route::get('attendance/pay', [PayController::class, 'index'])->name('pay.index');
-    Route::get('attendance/pay/export', [PayController::class, 'export'])->name('pay.export');
-    Route::post('attendance/pay/finalise', [PayController::class, 'finalise'])->name('pay.finalise');
-    Route::put('attendance/pay/{staff}/overtime', [PayController::class, 'approveOvertime'])->name('pay.overtime');
-    Route::put('attendance/pay/{staff}/part-month', [PayController::class, 'updatePartMonth'])->name('pay.part-month');
-});
-
-// Everything one location manages. A shift, record or photo of another location is "not found".
+// Everything one location manages. A shift, record, photo or pay type of another location is "not found".
 Route::middleware('auth')->prefix('admin/locations/{location}')->scopeBindings()->group(function () {
     Route::get('settings', [LocationsController::class, 'edit'])->name('locations.edit');
     Route::put('settings', [LocationsController::class, 'update'])->name('locations.update');
@@ -88,6 +74,20 @@ Route::middleware('auth')->prefix('admin/locations/{location}')->scopeBindings()
     Route::put('attendance/{record}/approve', [RecordsController::class, 'approve'])->name('records.approve');
     Route::put('attendance/{record}/reopen', [RecordsController::class, 'reopen'])->name('records.reopen');
     Route::put('attendance/{record}/location', [RecordsController::class, 'move'])->name('records.move');
+
+    Route::get('pay-types', [PayTypesController::class, 'index'])->name('pay-types.index');
+    Route::post('pay-types', [PayTypesController::class, 'store'])->name('pay-types.store');
+    Route::post('pay-types/copy', [PayTypesController::class, 'copy'])->name('pay-types.copy');
+    Route::put('pay-types/{payType}', [PayTypesController::class, 'update'])->name('pay-types.update');
+    Route::patch('pay-types/{payType}/status', [PayTypesController::class, 'updateStatus'])->name('pay-types.status');
+
+    Route::get('pay', [PayController::class, 'index'])->name('pay.index');
+    Route::get('pay/export', [PayController::class, 'export'])->name('pay.export');
+    Route::post('pay/finalise', [PayController::class, 'finalise'])->name('pay.finalise');
+    Route::delete('pay/finalise', [PayController::class, 'undoFinalise'])->name('pay.undo-finalise');
+    // People who used to work here still have pay here, so PayController checks these two itself.
+    Route::put('pay/{staff}/overtime', [PayController::class, 'approveOvertime'])->withoutScopedBindings()->name('pay.overtime');
+    Route::put('pay/{staff}/part-month', [PayController::class, 'updatePartMonth'])->withoutScopedBindings()->name('pay.part-month');
 
     // Some requests could be about several locations, so RequestsController checks this one itself.
     Route::put('requests/{staffRequest}', [RequestsController::class, 'update'])->withoutScopedBindings()->name('requests.update');

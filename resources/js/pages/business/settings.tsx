@@ -7,22 +7,13 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
 import { edit } from '@/routes/business-settings';
 
 type Props = {
     settings: {
         brand_name: string;
         brand_colour: string;
-        currency: string;
     };
-    currencies: { code: string; label: string }[];
 };
 
 /** Black or white, whichever has more contrast on the colour (WCAG formula). */
@@ -71,7 +62,7 @@ function BrandPreview({ colour }: { colour: string }) {
     );
 }
 
-export default function BusinessSettings({ settings, currencies }: Props) {
+export default function BusinessSettings({ settings }: Props) {
     const { brand } = usePage().props;
     const [colour, setColour] = useState(settings.brand_colour);
     const isValidColour = /^#[0-9a-f]{6}$/i.test(colour);
@@ -176,37 +167,6 @@ export default function BusinessSettings({ settings, currencies }: Props) {
                                 </div>
                                 <InputError message={errors.brand_colour} />
                                 <BrandPreview colour={previewColour} />
-                            </div>
-                        </SectionCard>
-
-                        <SectionCard
-                            title="Money"
-                            description="Used for pay rates, totals and exports"
-                        >
-                            <div className="grid gap-2">
-                                <Label htmlFor="currency">Currency</Label>
-                                <Select
-                                    name="currency"
-                                    defaultValue={settings.currency}
-                                >
-                                    <SelectTrigger
-                                        id="currency"
-                                        className="w-full"
-                                    >
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {currencies.map((currency) => (
-                                            <SelectItem
-                                                key={currency.code}
-                                                value={currency.code}
-                                            >
-                                                {currency.label}
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                                <InputError message={errors.currency} />
                             </div>
                         </SectionCard>
 

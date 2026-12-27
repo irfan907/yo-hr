@@ -9,7 +9,6 @@ use App\Models\AttendanceRecord;
 use App\Models\Location;
 use App\Models\OffDay;
 use App\Models\PayRate;
-use App\Models\PayType;
 use App\Models\RotaWeek;
 use App\Models\Shift;
 use App\Models\Staff;
@@ -107,37 +106,40 @@ class DemoSeeder extends Seeder
         $payTypes = [];
 
         foreach ([
-            ['Team member', PayKind::Hourly, 0, ['hourly_rate_pence' => 1250]],
-            ['Barista', PayKind::Hourly, 0, ['hourly_rate_pence' => 1275]],
-            ['Senior barista, 30 minutes paid break', PayKind::Hourly, 30, ['hourly_rate_pence' => 1450]],
-            ['Night porter', PayKind::Hourly, 0, ['hourly_rate_pence' => 1525]],
-            ['Manager', PayKind::SalaryOvertime, 0, ['yearly_salary_pence' => 3200000, 'contracted_weekly_minutes' => 2400, 'overtime_rate_pence' => 1800]],
-            ['Office', PayKind::FixedSalary, 0, ['yearly_salary_pence' => 2900000]],
-        ] as [$name, $kind, $breakMinutes, $amounts]) {
-            $payTypes[] = $payType = PayType::query()->create(['name' => $name, 'kind' => $kind]);
+            [$this->highStreet, 'Team member', PayKind::Hourly, 0, ['hourly_rate_pence' => 1250]],
+            [$this->highStreet, 'Barista', PayKind::Hourly, 0, ['hourly_rate_pence' => 1275]],
+            [$this->highStreet, 'Senior barista, 30 minutes paid break', PayKind::Hourly, 30, ['hourly_rate_pence' => 1450]],
+            [$this->highStreet, 'Manager', PayKind::SalaryOvertime, 0, ['yearly_salary_pence' => 3200000, 'contracted_weekly_minutes' => 2400, 'overtime_rate_pence' => 1800]],
+            [$this->stationRoad, 'Senior barista', PayKind::Hourly, 0, ['hourly_rate_pence' => 1500]],
+            [$this->stationRoad, 'Night porter', PayKind::Hourly, 0, ['hourly_rate_pence' => 1525]],
+            [$this->stationRoad, 'Covering manager', PayKind::Hourly, 0, ['hourly_rate_pence' => 1800]],
+            [$this->stationRoad, 'Office', PayKind::FixedSalary, 0, ['yearly_salary_pence' => 2900000]],
+        ] as [$location, $name, $kind, $breakMinutes, $amounts]) {
+            $payTypes[] = $payType = $location->payTypes()->create(['name' => $name, 'kind' => $kind]);
             $this->staffService->setAmounts($payType, [...$noAmounts, ...$amounts], $startedOn);
             $this->staffService->setPaidBreakMinutes($payType, $breakMinutes, $startedOn);
         }
 
-        [$teamMember, $barista, $seniorBarista, $nightPorter, $manager, $office] = $payTypes;
+        [$teamMember, $barista, $seniorBarista, $manager, $seniorBaristaAtStation, $nightPorter, $coveringManager, $office] = $payTypes;
+        // Each works at the locations of their pay types.
         $people = [
-            ['Sam Shaw', 'Barista', [$this->highStreet], $barista],
-            ['Priya Patel', 'Barista', [$this->highStreet, $this->stationRoad], $seniorBarista],
-            ['Morgan Miles', 'Manager', [$this->highStreet, $this->stationRoad], $manager],
-            ['Alex Reed', 'Office manager', [$this->stationRoad], $office],
-            ['Jordan Lee', 'Night porter', [$this->stationRoad], $nightPorter],
-            ['Casey Brown', 'Kitchen assistant', [$this->highStreet], $teamMember],
+            ['Sam Shaw', 'Barista', [$barista]],
+            ['Priya Patel', 'Barista', [$seniorBarista, $seniorBaristaAtStation]],
+            ['Morgan Miles', 'Manager', [$manager, $coveringManager]],
+            ['Alex Reed', 'Office manager', [$office]],
+            ['Jordan Lee', 'Night porter', [$nightPorter]],
+            ['Casey Brown', 'Kitchen assistant', [$teamMember]],
         ];
         $staff = [];
         $logins = [];
 
-        foreach ($people as [$name, $role, $locations, $payType]) {
+        foreach ($people as [$name, $role, $theirPayTypes]) {
             $person = $this->staffService->add([
                 'name' => $name,
                 'email' => Str::slug($name, '.').'@example.com',
                 'job_role' => $role,
                 'start_date' => $startedOn,
-            ], array_column($locations, 'id'), $payType);
+            ], $theirPayTypes);
             $person->forceFill(['password' => Hash::make(self::PASSWORD), 'joined_at' => $startedOn])->save();
             $logins[] = [$name, $person->email, $this->loginService->createPin($person)];
             $staff[$name] = $person;
@@ -149,7 +151,7 @@ class DemoSeeder extends Seeder
             'email' => 'robin.hart@example.com',
             'job_role' => 'Barista',
             'start_date' => $this->thisMonday->addWeek(),
-        ], [$this->highStreet->id], $teamMember);
+        ], [$teamMember]);
 
         $this->command->table(['Staff', 'Email for the app', 'Kiosk PIN'], $logins);
 
@@ -310,7 +312,7 @@ class DemoSeeder extends Seeder
         $longDay->update(['clocked_out_at' => $longDay->clocked_out_at?->addMinutes(90)]);
 
         AttendanceRecord::query()->whereDate('day', '<', $lastMonday)->orderBy('id')->get()->each($this->recordService->approve(...));
-        $this->payService->approveOvertime($manager, $overtimeWeek, 90);
+        $this->payService->approveOvertime($this->highStreet, $manager, $overtimeWeek, 90);
     }
 
     /**
