@@ -18,6 +18,8 @@ Every admin screen shows one location. “The owner” below also means a manage
 - A shift can be started from 15 minutes before it (a setting) until its planned finish. Only published shifts count.
 - When shifts overlap, the one at the nearest location is used.
 - Covering: someone with a shift to start who is clearly at another of their locations is recorded there. The record has no shift, so it is Unscheduled. Their own shift stays unstarted.
+- Someone with several locations can choose one on Home. It starts on the location of their next shift. Choosing shows only that location's shifts, and clocks in there or not at all. If they don't choose, the server goes by where they are, as above.
+- A shift later today stops clocking in without a shift only at its own location, once a location is chosen.
 - The phone must be within the location's clock-in distance, for clocking in and out.
 - Each person has one open record at most, and each shift has one record at most. Unique indexes enforce both.
 - Repeating an action does nothing, so a double tap is safe.
@@ -125,11 +127,11 @@ Every admin screen shows one location. “The owner” below also means a manage
 
 ## App routes
 
-- `GET /api/home`
-- `POST /api/clock-in`: `latitude`, `longitude`, `accuracy`, `without_shift`
+- `GET /api/home`: `location_id` if they chose one
+- `POST /api/clock-in`: `latitude`, `longitude`, `accuracy`, `without_shift`, `location_id` if they chose one
 - `POST /api/clock-out`: `latitude`, `longitude`, `accuracy`
 - `POST /api/break/start` and `POST /api/break/end`: no input
-- `GET /api/hours`: `week` (any day in it, or empty for this week)
+- `GET /api/hours`: `week` (any day in it, or empty for this week). `locations` has the hours and overtime of each location worked at that week
 - `GET /api/requests`, `POST /api/requests`: `type`, `day`, `time`, `message`
 - `POST /api/requests/location`: `action` (`clock-in` or `clock-out`), the position if known, `without_shift`, `location_id`, `message`
 - `GET /api/kiosk`: whether they can use kiosk mode, `needs_photo`, and their locations

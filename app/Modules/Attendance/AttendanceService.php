@@ -314,9 +314,19 @@ class AttendanceService
             ->orderBy('clocked_in_at')
             ->get();
 
+        $weeks = $this->overtimeWeeks($staff, $monday);
+        $countedMinutes = fn (Collection $records) => (int) $records->sum(fn (AttendanceRecord $record) => $this->payService->countedMinutes($record));
+
         return [
-            'overtime' => $this->describeOvertime($staff, $monday),
-            'counted_minutes' => (int) $records->sum(fn (AttendanceRecord $record) => $this->payService->countedMinutes($record)),
+            'overtime' => $this->describeOvertime($weeks),
+            'counted_minutes' => $countedMinutes($records),
+            // Each one is paid separately.
+            'locations' => $records->groupBy('location_id')->map(fn (Collection $records, int $locationId) => [
+                'id' => $locationId,
+                'name' => $records->firstOrFail()->location->name,
+                'counted_minutes' => $countedMinutes($records),
+                'overtime' => $this->describeOvertime($weeks->only([$locationId])),
+            ])->sortBy('name')->values(),
             'records' => $records->map(fn (AttendanceRecord $record) => [
                 ...array_intersect_key($this->describe($record), array_flip([
                     'id', 'day', 'location', 'planned', 'clocked_in', 'clocked_out', 'ends_next_day', 'break_minutes', 'breaks', 'counted_minutes', 'early_minutes', 'status',
@@ -367,20 +377,31 @@ class AttendanceService
     }
 
     /**
-     * For staff: how much overtime they worked and what was decided. Each location has its own, added together here.
+     * The overtime someone worked at each location that week, by location id. Locations without any are left out.
      *
-     * @return array{minutes: int, status: string, approved_minutes: int|null}|null
+     * @return Collection<int, array{minutes: int, approved_minutes: int|null}>
      */
-    private function describeOvertime(Staff $staff, CarbonImmutable $monday): ?array
+    private function overtimeWeeks(Staff $staff, CarbonImmutable $monday): Collection
     {
-        $weeks = Location::query()
+        return Location::query()
             ->whereKey($staff->payHistory->pluck('location_id')->unique())
             ->get()
+            ->toBase()
+            ->keyBy('id')
             ->map(fn (Location $location) => $this->payService->weekOvertime($location, $staff, $monday))
             // When the pay type changed that week, the overtime is whatever is entered.
             ->map(fn (?array $week) => ['minutes' => $week['worked_minutes'] ?? $week['approved_minutes'] ?? 0, 'approved_minutes' => $week['approved_minutes'] ?? null])
             ->where('minutes', '>', 0);
+    }
 
+    /**
+     * For staff: how much overtime they worked and what was decided, added together.
+     *
+     * @param  Collection<int, array{minutes: int, approved_minutes: int|null}>  $weeks
+     * @return array{minutes: int, status: string, approved_minutes: int|null}|null
+     */
+    private function describeOvertime(Collection $weeks): ?array
+    {
         if ($weeks->isEmpty()) {
             return null;
         }

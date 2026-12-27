@@ -17,38 +17,41 @@ class ClockAppController extends Controller
 {
     public function __construct(private ClockService $clockService) {}
 
-    public function show(#[CurrentUser('staff')] Staff $staff): JsonResponse
+    public function show(Request $request, #[CurrentUser('staff')] Staff $staff): JsonResponse
     {
-        return response()->json($this->clockService->home($staff));
+        $locationId = $request->validate(['location_id' => ['nullable', 'integer']])['location_id'] ?? null;
+
+        return response()->json($this->clockService->home($staff, $locationId === null ? null : (int) $locationId));
     }
 
     public function clockIn(Request $request, #[CurrentUser('staff')] Staff $staff): JsonResponse
     {
-        $request->validate(['without_shift' => ['boolean']]);
-        $this->clockService->clockIn($staff, $this->validatePosition($request), $request->boolean('without_shift'), ClockMethod::App);
+        $request->validate(['without_shift' => ['boolean'], 'location_id' => ['nullable', 'integer']]);
+        $locationId = $request->filled('location_id') ? $request->integer('location_id') : null;
+        $this->clockService->clockIn($staff, $this->validatePosition($request), $request->boolean('without_shift'), ClockMethod::App, $locationId);
 
-        return $this->show($staff);
+        return response()->json($this->clockService->home($staff));
     }
 
     public function clockOut(Request $request, #[CurrentUser('staff')] Staff $staff): JsonResponse
     {
         $this->clockService->clockOut($staff, $this->validatePosition($request), ClockMethod::App);
 
-        return $this->show($staff);
+        return response()->json($this->clockService->home($staff));
     }
 
     public function startBreak(#[CurrentUser('staff')] Staff $staff): JsonResponse
     {
         $this->clockService->startBreak($staff);
 
-        return $this->show($staff);
+        return response()->json($this->clockService->home($staff));
     }
 
     public function endBreak(#[CurrentUser('staff')] Staff $staff): JsonResponse
     {
         $this->clockService->endBreak($staff);
 
-        return $this->show($staff);
+        return response()->json($this->clockService->home($staff));
     }
 
     /**

@@ -273,3 +273,45 @@ test('each location decides how early people can clock in', function () {
     makeShift($priya, '2026-12-29 10:00');
     clock('clock-in', $priya)->assertJsonPath('errors.too_early.0', 'You can clock in from 9:45am.');
 });
+
+test('home starts on the location of the next shift, and shows another when chosen', function () {
+    $stationRoad = makeLocation('Station Road');
+    $this->sam->locations()->attach($stationRoad);
+    makeShift($this->sam, '2026-12-29 09:00');
+    makeShift($this->sam, '2026-12-30 14:00', changes: ['location_id' => $stationRoad->id]);
+    $home = fn (?int $id = null) => $this->actingAs($this->sam, 'staff')->getJson('/api/home'.($id ? "?location_id={$id}" : ''))->assertOk();
+
+    $this->travelTo('2026-12-29 09:00');
+    $home()->assertJsonPath('location_id', $this->location->id)->assertJsonPath('situation', 'ready');
+    $home($stationRoad->id)->assertJsonPath('location_id', $stationRoad->id)->assertJsonPath('situation', 'no_shift')->assertJsonPath('shift.location', 'Station Road');
+
+    // One that isn't theirs is ignored.
+    $home(makeLocation('Elsewhere')->id)->assertJsonPath('location_id', $this->location->id);
+});
+
+test('someone who chooses a location clocks in there or not at all', function () {
+    $stationRoad = makeLocation('Station Road');
+    $stationRoad->update(['latitude' => 51.53]);
+    $elsewhere = makeLocation('Elsewhere');
+    $this->sam->locations()->attach($stationRoad);
+    makeShift($this->sam, '2026-12-29 17:00');
+    $this->travelTo('2026-12-29 09:00');
+
+    // The evening shift is at the other location.
+    clock('clock-in', $this->sam, changes: ['without_shift' => true], at: $stationRoad)->assertJsonValidationErrorFor('too_early');
+    clock('clock-in', $this->sam, changes: ['without_shift' => true, 'location_id' => $this->location->id])->assertJsonValidationErrorFor('too_early');
+    clock('clock-in', $this->sam, changes: ['without_shift' => true, 'location_id' => $stationRoad->id])->assertJsonValidationErrorFor('too_far');
+    clock('clock-in', $this->sam, changes: ['without_shift' => true, 'location_id' => $elsewhere->id])->assertJsonValidationErrorFor('location_id');
+    clock('clock-in', $this->sam, changes: ['without_shift' => true, 'location_id' => $stationRoad->id], at: $stationRoad)->assertJsonPath('record.location', 'Station Road');
+});
+
+test('choosing a location doesn’t avoid the early limit of a shift there', function () {
+    $stationRoad = makeLocation('Station Road');
+    $this->sam->locations()->attach($stationRoad);
+    makeShift($this->sam, '2026-12-29 09:00');
+    makeShift($this->sam, '2026-12-29 14:00', changes: ['location_id' => $stationRoad->id]);
+
+    $this->travelTo('2026-12-29 09:00');
+    clock('clock-in', $this->sam, changes: ['without_shift' => true, 'location_id' => $stationRoad->id])->assertJsonValidationErrorFor('too_early');
+    clock('clock-in', $this->sam, changes: ['location_id' => $this->location->id])->assertJsonPath('record.location', $this->location->name);
+});

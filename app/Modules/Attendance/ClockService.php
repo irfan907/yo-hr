@@ -33,10 +33,11 @@ class ClockService
      * A record left open after its planned finish doesn't stop the next shift.
      *
      * @param  array{latitude: float, longitude: float, accuracy: float}  $position
+     * @param  int|null  $locationId  the one they chose, or null to go by where they are
      */
-    public function clockIn(Staff $staff, array $position, bool $withoutShift, ClockMethod $method): void
+    public function clockIn(Staff $staff, array $position, bool $withoutShift, ClockMethod $method, ?int $locationId = null): void
     {
-        $this->startRecord($staff, $position, $withoutShift, null, $method, isProvisional: false);
+        $this->startRecord($staff, $position, $withoutShift, $locationId, $method, isProvisional: false);
     }
 
     /**
@@ -109,13 +110,17 @@ class ClockService
      * What the Home screen shows. The app doesn't work anything out itself.
      * While a finished shift is still open, `shift` is the next one if it can be started.
      *
-     * @return array{situation: string, record: array<string, mixed>|null, shift: array<string, mixed>|null, locations: mixed}
+     * @param  int|null  $locationId  the one they chose, to see only its shifts, or null for the next shift anywhere
+     * @return array{situation: string, record: array<string, mixed>|null, shift: array<string, mixed>|null, location_id: int|null, locations: mixed}
      */
-    public function home(Staff $staff): array
+    public function home(Staff $staff, ?int $locationId = null): array
     {
+        $locations = $staff->locations->where('is_active', true)->values();
+        // Someone taken off a location may still have it chosen on their phone.
+        $locationId = $locations->firstWhere('id', $locationId)?->id;
         $record = $this->openRecord($staff);
-        $readyShift = $record && ! $this->isPastFinish($record) ? null : $this->shiftsReadyToStart($staff)->first();
-        $shift = $readyShift ?? ($record ? null : $this->nextShift($staff));
+        $readyShift = $record && ! $this->isPastFinish($record) ? null : $this->shiftsReadyToStart($staff, $locationId)->first();
+        $shift = $readyShift ?? ($record ? null : $this->nextShift($staff, $locationId));
         $finished = $record ? null : $this->finishedToday($staff);
 
         return [
@@ -134,7 +139,8 @@ class ClockService
                 'location' => $shift->location->name,
                 'opens_at' => $this->opensAt($shift)->format('H:i'),
             ] : null,
-            'locations' => $staff->locations->where('is_active', true)->values()->map->only(['id', 'name']),
+            'location_id' => $locationId ?? $shift?->location_id,
+            'locations' => $locations->map->only(['id', 'name']),
         ];
     }
 
@@ -157,7 +163,8 @@ class ClockService
             return null;
         }
 
-        if (! $shift && ! $coverLocation && $upcoming = $this->upcomingShift($staff)) {
+        // Choosing a location means only its own shifts can be too early.
+        if (! $shift && (! $coverLocation || $locationId) && $upcoming = $this->upcomingShift($staff, $locationId)) {
             $this->refuse('too_early', "You can clock in from {$this->opensAt($upcoming)->format('g:ia')}.");
         }
 
@@ -240,10 +247,11 @@ class ClockService
      *
      * @return Builder<Shift>
      */
-    private function shiftsToCome(Staff $staff): Builder
+    private function shiftsToCome(Staff $staff, ?int $locationId = null): Builder
     {
         return Shift::query()
             ->where('staff_id', $staff->id)
+            ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId))
             ->whereNotNull('published_at')
             ->where('ends_at', '>', now()->utc())
             ->whereDoesntHave('attendanceRecord')
@@ -254,12 +262,12 @@ class ClockService
     /**
      * @return Collection<int, Shift>
      */
-    private function shiftsReadyToStart(Staff $staff): Collection
+    private function shiftsReadyToStart(Staff $staff, ?int $locationId = null): Collection
     {
         // Each location has its own limit, so look as far ahead as any of them can.
         $latestStart = now()->addMinutes(Location::LONGEST_EARLY_CLOCK_IN_MINUTES);
 
-        return $this->shiftsToCome($staff)
+        return $this->shiftsToCome($staff, $locationId)
             ->where('starts_at', '<=', $latestStart->utc())
             ->get()
             ->filter(fn (Shift $shift) => $this->opensAt($shift)->lte(now()))
@@ -314,14 +322,14 @@ class ClockService
         return $shifts->firstWhere('location_id', $location->id);
     }
 
-    private function nextShift(Staff $staff): ?Shift
+    private function nextShift(Staff $staff, ?int $locationId = null): ?Shift
     {
-        return $this->shiftsToCome($staff)->first();
+        return $this->shiftsToCome($staff, $locationId)->first();
     }
 
-    private function upcomingShift(Staff $staff): ?Shift
+    private function upcomingShift(Staff $staff, ?int $locationId): ?Shift
     {
-        $shift = $this->nextShift($staff);
+        $shift = $this->nextShift($staff, $locationId);
 
         return $shift && $this->isUpcoming($shift) ? $shift : null;
     }
