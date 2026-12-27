@@ -82,12 +82,28 @@ class DemoSeeder extends Seeder
             $this->addLocations();
             $staff = $this->addStaff();
             $this->loginService->setKioskMode($staff['Morgan Miles'], true);
+            $this->addManager($staff['Morgan Miles']);
             $this->addRota($staff);
             $this->addAttendance();
             $this->addThingsToCheck($staff);
             $this->approveOlderWeeks($staff['Morgan Miles']);
             $this->addSomeoneAtWork($staff['Casey Brown']);
         });
+    }
+
+    /**
+     * An admin login that opens High Street only, for trying what a manager sees.
+     */
+    private function addManager(Staff $staff): void
+    {
+        if (User::query()->where('email', $staff->email)->doesntExist()) {
+            User::factory()->manager($this->highStreet)->managesPay()->create([
+                'name' => $staff->name,
+                'email' => $staff->email,
+                'staff_id' => $staff->id,
+                'password' => Hash::make(self::PASSWORD),
+            ]);
+        }
     }
 
     private function addLocations(): void

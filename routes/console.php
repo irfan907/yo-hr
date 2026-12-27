@@ -15,7 +15,7 @@ Schedule::command('photos:delete-old')->dailyAt('03:00');
 Schedule::command('backup:create')->dailyAt('03:30');
 
 Artisan::command('owner:create', function () {
-    if (User::query()->exists()) {
+    if (User::query()->where('is_owner', true)->exists()) {
         $this->error('An owner login already exists.');
 
         return 1;
@@ -29,7 +29,7 @@ Artisan::command('owner:create', function () {
 
     $validator = Validator::make($owner, [
         'name' => ['required', 'string', 'max:255'],
-        'email' => ['required', 'email', 'max:255'],
+        'email' => ['required', 'email', 'max:255', 'unique:users,email'],
         'password' => ['required', Password::default()],
     ]);
 
@@ -41,7 +41,7 @@ Artisan::command('owner:create', function () {
         return 1;
     }
 
-    User::query()->create($owner);
+    (new User)->forceFill([...$owner, 'is_owner' => true, 'joined_at' => now()])->save();
 
     $this->info('Owner login created. Sign in at '.route('login'));
 

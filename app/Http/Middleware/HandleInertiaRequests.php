@@ -40,6 +40,7 @@ class HandleInertiaRequests extends Middleware
     {
         $settings = BusinessSetting::current();
         $location = $request->route('location');
+        $user = auth('web')->user();
 
         return [
             ...parent::share($request),
@@ -49,10 +50,13 @@ class HandleInertiaRequests extends Middleware
             ],
             // The one being managed, from the page's address, and the ones to switch to.
             'location' => $location instanceof Location ? $location->only(['id', 'name', 'is_active', 'currency']) : null,
-            'locationChoices' => fn () => $request->user() ? Location::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']) : [],
-            'hasTestTools' => TestTools::isEnabled(),
+            'locationChoices' => fn () => $user?->openLocations()->where('is_active', true)->orderBy('name')->get(['id', 'name']) ?? [],
+            'hasTestTools' => TestTools::isEnabled() && $user?->is_owner,
             'auth' => [
-                'user' => $request->user(),
+                'user' => $user?->only(['id', 'name', 'email', 'is_owner']),
+                // Only hides what the server would refuse.
+                'can_manage_pay' => $user?->can('manage-pay') ?? false,
+                'own_staff_id' => fn () => $user?->ownStaffId(),
             ],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];

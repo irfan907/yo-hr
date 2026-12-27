@@ -11,6 +11,7 @@ use App\Models\Location;
 use App\Models\Shift;
 use App\Models\Staff;
 use App\Models\StaffRequest;
+use App\Models\User;
 use App\Modules\Rota\RotaService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -35,13 +36,13 @@ class LocationsController extends Controller
      */
     public function choose(): Response|RedirectResponse
     {
-        $locations = Location::query()
+        $locations = User::current()->openLocations()
             ->where('is_active', true)
             ->withCount(['records as working_count' => fn (Builder $query) => $query->where('is_open', true)])
             ->orderBy('name')
             ->get();
 
-        if ($locations->isEmpty()) {
+        if ($locations->isEmpty() && User::current()->is_owner) {
             return to_route('locations.index');
         }
 
