@@ -17,7 +17,7 @@ The owner signs in to the admin panel and sets the brand, the work locations and
 
 ## Managers
 
-- A manager is an admin login the owner adds on the Managers page, with one or more locations. They get an email to choose a password. The invite works once and expires after 7 days.
+- A manager is an admin login the owner adds on the Managers page, with one or more locations. They get an email to choose a password. The invite works once and expires after 7 days. Correcting the email before they join stops it, so a new one must be sent.
 - They run their locations like the owner does: rota, attendance, requests, settings and history. Any other location, or an inactive one, is "not found".
 - "Can manage pay" adds Hours and pay, Pay types and changing people's pay. Without it, no pay is shown or sent to the page.
 - Only the owner can change the brand, add or deactivate locations, add managers, and deactivate or reactivate staff.
@@ -74,11 +74,13 @@ The owner signs in to the admin panel and sets the brand, the work locations and
 - `php artisan backup:create` runs every day at 3:30am. It puts the database and uploaded files in one zip and keeps the newest 30.
 - Backups go to the disk named in `BACKUP_DISK`. The starting value, `local`, is on the same server, so the live copy needs another disk.
 - To restore: `php artisan down`, `php artisan backup:restore`, `php artisan migrate`, `php artisan up`. The data being replaced is backed up first.
+- SQLite runs in WAL mode, so the live database has `-wal` and `-shm` files beside it. Copy it with the backup command, never by hand.
 - A restore also brings back old logins. Check that anyone whose access ended since the backup is still inactive.
 - This works with SQLite only. On another database, use its own backup tool.
 
 ## Decisions
 
+- Every SQLite transaction takes its turn from the start (`IMMEDIATE` in config/database.php). Otherwise two that both read first fail with "database is locked" when they save.
 - Hiding a button is only for looks. The gates on the routes, and checks in the controllers, are what refuse.
 - A new admin route must go in the owner group, the staff group or the location group in routes/web.php, so it gets the right check.
 - A shift, record, photo or request opened under another location's address is not found.
