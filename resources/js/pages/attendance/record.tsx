@@ -65,6 +65,8 @@ type Props = {
     history: HistoryEntry[];
     /** Why it can't be approved yet. */
     approvalProblem: string | null;
+    /** Why nothing here can change, once its payroll is finalised. */
+    finalisedProblem: string | null;
     /** From a kiosk, until payroll is finalised. */
     photos: { id: number; label: string; time: string }[];
     /** Where else this person works. */
@@ -276,6 +278,7 @@ export default function Record({
     requests,
     history,
     approvalProblem,
+    finalisedProblem,
     photos,
     otherLocations,
 }: Props) {
@@ -285,7 +288,10 @@ export default function Record({
     const [answering, setAnswering] = useState<OpenRequest | null>(null);
     const [error, setError] = useState<string>();
     const status = record.status?.value;
-    const isLocked = status === 'approved' || status === 'rejected';
+    const isLocked =
+        status === 'approved' ||
+        status === 'rejected' ||
+        finalisedProblem !== null;
 
     const answerEarlyStart = (counts: boolean) =>
         router.put(
@@ -488,16 +494,17 @@ export default function Record({
                                                 )}
                                             </>
                                         )}
-                                        {status === 'approved' && (
-                                            <Button
-                                                variant="outline"
-                                                onClick={() =>
-                                                    setEditing('reopen')
-                                                }
-                                            >
-                                                Reopen
-                                            </Button>
-                                        )}
+                                        {status === 'approved' &&
+                                            !finalisedProblem && (
+                                                <Button
+                                                    variant="outline"
+                                                    onClick={() =>
+                                                        setEditing('reopen')
+                                                    }
+                                                >
+                                                    Reopen
+                                                </Button>
+                                            )}
                                         <Button variant="ghost" asChild>
                                             <Link
                                                 href={index(location.id, {
@@ -508,6 +515,11 @@ export default function Record({
                                             </Link>
                                         </Button>
                                     </div>
+                                    {finalisedProblem && (
+                                        <p className="text-sm text-muted-foreground">
+                                            {finalisedProblem}
+                                        </p>
+                                    )}
                                     {!isLocked && approvalProblem && (
                                         <p className="text-sm text-muted-foreground">
                                             {approvalProblem}

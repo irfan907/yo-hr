@@ -1,4 +1,4 @@
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import PayController from '@/actions/App/Modules/Pay/PayController';
 import Heading from '@/components/heading';
@@ -17,6 +17,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
     Select,
     SelectContent,
@@ -24,6 +25,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { useCurrentLocation } from '@/hooks/use-current-location';
 import {
     formatDay,
     formatMinutes,
@@ -32,6 +34,7 @@ import {
 } from '@/lib/format';
 import { exportMethod as exportPay, index } from '@/routes/pay';
 import { show as showRecord } from '@/routes/records';
+import type { CurrentLocation } from '@/types';
 
 type Row = {
     staff_id: number;
@@ -79,14 +82,20 @@ type Props = {
         staff: string;
         message: string;
         record_id: number | null;
-        location_id: number | null;
     }[];
     total_pence: number;
     has_ended: boolean;
     finalised_on: string | null;
 };
 
-function OvertimeRow({ week }: { week: OvertimeWeek }) {
+function OvertimeRow({
+    week,
+    isFinalised,
+}: {
+    week: OvertimeWeek;
+    isFinalised: boolean;
+}) {
+    const location = useCurrentLocation();
     const [isEditing, setIsEditing] = useState(false);
     const start = week.approved_minutes ?? week.worked_minutes ?? 0;
     const [hours, setHours] = useState(String(Math.floor(start / 60)));
@@ -97,10 +106,14 @@ function OvertimeRow({ week }: { week: OvertimeWeek }) {
     const hasOvertime = week.needs_entry
         ? week.counted_minutes > 0
         : (week.worked_minutes ?? 0) > 0;
+    const canApprove = week.can_approve && !isFinalised;
 
     const approve = (total: number) =>
         router.put(
-            PayController.approveOvertime(week.staff_id).url,
+            PayController.approveOvertime({
+                location: location.id,
+                staff: week.staff_id,
+            }).url,
             { week: week.starts_on, minutes: total },
             {
                 preserveScroll: true,
@@ -137,12 +150,12 @@ function OvertimeRow({ week }: { week: OvertimeWeek }) {
                 </p>
                 <InputError message={error} />
             </div>
-            {hasOvertime && !week.can_approve && !isDecided && (
+            {hasOvertime && !week.can_approve && !isDecided && !isFinalised && (
                 <p className="text-muted-foreground">
                     Approve the week’s records first
                 </p>
             )}
-            {hasOvertime && week.can_approve && (!isDecided || isEditing) && (
+            {hasOvertime && canApprove && (!isDecided || isEditing) && (
                 <form
                     className="flex flex-wrap items-center gap-2"
                     onSubmit={(event) => {
@@ -181,7 +194,7 @@ function OvertimeRow({ week }: { week: OvertimeWeek }) {
                     </Button>
                 </form>
             )}
-            {hasOvertime && isDecided && !isEditing && week.can_approve && (
+            {hasOvertime && isDecided && !isEditing && canApprove && (
                 <Button
                     size="sm"
                     variant="outline"
@@ -195,6 +208,7 @@ function OvertimeRow({ week }: { week: OvertimeWeek }) {
 }
 
 function PartMonthRow({ month, person }: { month: string; person: PartMonth }) {
+    const location = useCurrentLocation();
     const form = useForm({
         month,
         amount:
@@ -210,7 +224,10 @@ function PartMonthRow({ month, person }: { month: string; person: PartMonth }) {
                 onSubmit={(event) => {
                     event.preventDefault();
                     form.submit(
-                        PayController.updatePartMonth(person.staff_id),
+                        PayController.updatePartMonth({
+                            location: location.id,
+                            staff: person.staff_id,
+                        }),
                         {
                             preserveScroll: true,
                         },
@@ -242,6 +259,75 @@ function PartMonthRow({ month, person }: { month: string; person: PartMonth }) {
     );
 }
 
+/** Opens a finalised week or month again, to correct something in it. */
+function UndoFinalising({
+    period,
+    onClose,
+}: {
+    period: Period;
+    onClose: () => void;
+}) {
+    const location = useCurrentLocation();
+    const form = useForm({
+        period: period.type,
+        date: period.from,
+        reason: '',
+    });
+
+    return (
+        <Dialog open onOpenChange={(open) => !open && onClose()}>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>
+                        Undo finalising for this {period.type}?
+                    </DialogTitle>
+                    <DialogDescription>
+                        Its records and pay can change again, so the totals may
+                        no longer match what you paid. The deleted kiosk photos
+                        can’t come back.
+                    </DialogDescription>
+                </DialogHeader>
+                <form
+                    className="space-y-6"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        form.submit(PayController.undoFinalise(location.id), {
+                            preserveScroll: true,
+                            onSuccess: onClose,
+                        });
+                    }}
+                >
+                    <div className="grid gap-2">
+                        <Label htmlFor="undo_reason">Reason</Label>
+                        <Input
+                            id="undo_reason"
+                            maxLength={500}
+                            value={form.data.reason}
+                            onChange={(event) =>
+                                form.setData('reason', event.target.value)
+                            }
+                            required
+                        />
+                        <InputError message={form.errors.reason} />
+                    </div>
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={onClose}
+                        >
+                            Go back
+                        </Button>
+                        <Button disabled={form.processing}>
+                            Undo finalising
+                        </Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 export default function Pay({
     period,
     rows,
@@ -252,17 +338,18 @@ export default function Pay({
     has_ended: hasEnded,
     finalised_on: finalisedOn,
 }: Props) {
-    const { currency } = usePage().props;
-    const money = (pence: number) => formatMoney(pence, currency);
+    const location = useCurrentLocation();
+    const money = (pence: number) => formatMoney(pence, location.currency);
     const isMonth = period.type === 'month';
     const [isExporting, setIsExporting] = useState(false);
     const [isFinalising, setIsFinalising] = useState(false);
+    const [isUndoing, setIsUndoing] = useState(false);
     const [finaliseError, setFinaliseError] = useState<string>();
-    const exportUrl = exportPay({
+    const exportUrl = exportPay(location.id, {
         query: { period: period.type, date: period.from },
     }).url;
     const urlFor = (type: string, date: string) =>
-        index({ query: { period: type, date } }).url;
+        index(location.id, { query: { period: type, date } }).url;
 
     const sum = (column: 'counted_minutes' | 'overtime_pay_pence') =>
         rows.reduce((result, row) => result + row[column], 0);
@@ -350,19 +437,17 @@ export default function Pay({
                                         <span className="flex-1">
                                             {warning.message}
                                         </span>
-                                        {warning.record_id &&
-                                            warning.location_id && (
-                                                <Link
-                                                    href={showRecord({
-                                                        location:
-                                                            warning.location_id,
-                                                        record: warning.record_id,
-                                                    })}
-                                                    className="underline underline-offset-4"
-                                                >
-                                                    Open
-                                                </Link>
-                                            )}
+                                        {warning.record_id && (
+                                            <Link
+                                                href={showRecord({
+                                                    location: location.id,
+                                                    record: warning.record_id,
+                                                })}
+                                                className="underline underline-offset-4"
+                                            >
+                                                Open
+                                            </Link>
+                                        )}
                                     </li>
                                 ))}
                             </ul>
@@ -376,6 +461,7 @@ export default function Pay({
                                     <OvertimeRow
                                         key={`${week.staff_id}-${week.starts_on}-${week.approved_minutes}-${week.worked_minutes}`}
                                         week={week}
+                                        isFinalised={finalisedOn !== null}
                                     />
                                 ))}
                             </ul>
@@ -385,13 +471,34 @@ export default function Pay({
                     {partMonths.length > 0 && (
                         <SectionCard title="Salary for part of a month" isFlush>
                             <ul>
-                                {partMonths.map((person) => (
-                                    <PartMonthRow
-                                        key={`${person.staff_id}-${period.from}`}
-                                        month={period.from}
-                                        person={person}
-                                    />
-                                ))}
+                                {partMonths.map((person) =>
+                                    finalisedOn ? (
+                                        <li
+                                            key={person.staff_id}
+                                            className="flex flex-wrap items-center gap-x-4 border-b px-5 py-3 last:border-b-0"
+                                        >
+                                            <div className="flex-1">
+                                                <p className="font-medium">
+                                                    {person.staff}
+                                                </p>
+                                                <p className="text-muted-foreground">
+                                                    {person.reason}
+                                                </p>
+                                            </div>
+                                            <p className="tabular-nums">
+                                                {money(
+                                                    person.amount_pence ?? 0,
+                                                )}
+                                            </p>
+                                        </li>
+                                    ) : (
+                                        <PartMonthRow
+                                            key={`${person.staff_id}-${period.from}`}
+                                            month={period.from}
+                                            person={person}
+                                        />
+                                    ),
+                                )}
                             </ul>
                         </SectionCard>
                     )}
@@ -503,14 +610,21 @@ export default function Pay({
                     <SectionCard title="Finalise payroll">
                         <p className="text-muted-foreground">
                             {finalisedOn
-                                ? `Finalised on ${formatDay(finalisedOn)}. Its kiosk photos are deleted.`
+                                ? `Finalised on ${formatDay(finalisedOn)}. Its records and pay are locked, and its kiosk photos are deleted.`
                                 : !hasEnded
                                   ? `You can do this once the ${period.type} is over.`
                                   : warnings.length > 0
                                     ? 'Sort out everything left out of these totals first.'
-                                    : `Do this once everyone is paid. It deletes this ${period.type}’s kiosk photos.`}
+                                    : `Do this once everyone is paid. It locks this ${period.type}’s records and pay, and deletes its kiosk photos.`}
                         </p>
-                        {!finalisedOn && (
+                        {finalisedOn ? (
+                            <Button
+                                variant="outline"
+                                onClick={() => setIsUndoing(true)}
+                            >
+                                Undo finalising
+                            </Button>
+                        ) : (
                             <Button
                                 variant="outline"
                                 disabled={!hasEnded || warnings.length > 0}
@@ -564,8 +678,9 @@ export default function Pay({
                             Finalise payroll for this {period.type}?
                         </DialogTitle>
                         <DialogDescription>
-                            Every kiosk photo from this {period.type} is deleted
-                            for good. Hours and pay stay as they are.
+                            Its records and pay are locked, so they can’t change
+                            unless you undo this. Every kiosk photo from this{' '}
+                            {period.type} is deleted for good.
                         </DialogDescription>
                     </DialogHeader>
                     <InputError message={finaliseError} />
@@ -579,7 +694,7 @@ export default function Pay({
                         <Button
                             onClick={() =>
                                 router.post(
-                                    PayController.finalise().url,
+                                    PayController.finalise(location.id).url,
                                     {
                                         period: period.type,
                                         date: period.from,
@@ -598,10 +713,17 @@ export default function Pay({
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            {isUndoing && (
+                <UndoFinalising
+                    period={period}
+                    onClose={() => setIsUndoing(false)}
+                />
+            )}
         </>
     );
 }
 
-Pay.layout = {
-    breadcrumbs: [{ title: 'Hours and pay', href: index() }],
-};
+Pay.layout = ({ location }: { location: CurrentLocation }) => ({
+    breadcrumbs: [{ title: 'Hours and pay', href: index(location.id) }],
+});

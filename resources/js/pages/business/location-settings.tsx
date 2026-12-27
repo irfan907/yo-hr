@@ -7,6 +7,13 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
 import { useCurrentLocation } from '@/hooks/use-current-location';
 import LocationFields from '@/pages/business/location-fields';
 import type { LocationDetails } from '@/pages/business/location-fields';
@@ -20,7 +27,9 @@ type Props = {
         missed_clock_out_minutes: number;
         auto_approves_records: boolean;
         takes_kiosk_photos: boolean;
+        currency: string;
     };
+    currencies: { code: string; label: string }[];
 };
 
 const attendanceFields = [
@@ -60,7 +69,7 @@ const attendanceSwitches = [
     },
 ] as const;
 
-export default function LocationSettings({ settings }: Props) {
+export default function LocationSettings({ settings, currencies }: Props) {
     const location = useCurrentLocation();
 
     return (
@@ -163,6 +172,39 @@ export default function LocationSettings({ settings }: Props) {
                                         </div>
                                     </div>
                                 ))}
+                            </SectionCard>
+
+                            <SectionCard
+                                title="Money"
+                                description="Used for this location’s pay types, totals and exports. Changing it doesn’t convert any amounts."
+                            >
+                                <div className="grid gap-2">
+                                    <Label htmlFor="currency">Currency</Label>
+                                    <Select
+                                        name="currency"
+                                        defaultValue={settings.currency}
+                                    >
+                                        <SelectTrigger
+                                            id="currency"
+                                            className="w-full"
+                                        >
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            {currencies.map(
+                                                ({ code, label }) => (
+                                                    <SelectItem
+                                                        key={code}
+                                                        value={code}
+                                                    >
+                                                        {label}
+                                                    </SelectItem>
+                                                ),
+                                            )}
+                                        </SelectContent>
+                                    </Select>
+                                    <InputError message={errors.currency} />
+                                </div>
                             </SectionCard>
 
                             <Button disabled={processing}>Save</Button>

@@ -46,6 +46,8 @@ function locationItems(id: number): NavItem[] {
         { title: 'Today', href: today(id), icon: Sun },
         { title: 'Rota', href: rota(id), icon: CalendarDays },
         { title: 'Attendance', href: attendance(id), icon: ClipboardCheck },
+        { title: 'Hours and pay', href: pay(id), icon: Wallet },
+        { title: 'Pay types', href: payTypes(id), icon: Banknote },
         { title: 'History', href: history(id), icon: History },
         {
             title: 'Location settings',
@@ -56,10 +58,8 @@ function locationItems(id: number): NavItem[] {
 }
 
 const businessItems: NavItem[] = [
-    { title: 'Hours and pay', href: pay(), icon: Wallet },
     { title: 'Staff', href: staff(), icon: Users },
     { title: 'Locations', href: locations(), icon: MapPin },
-    { title: 'Pay types', href: payTypes(), icon: Banknote },
 ];
 
 const testToolsItem: NavItem = {

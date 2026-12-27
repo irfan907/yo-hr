@@ -40,11 +40,21 @@ import { index as payTypesIndex } from '@/routes/pay-types';
 
 type PayLine = {
     id: number;
-    pay_type_id: number;
-    pay_type: string;
+    /** Null from the day they stopped being paid there. */
+    pay_type: string | null;
     starts_on: string;
     is_current: boolean;
     rate: Amounts | null;
+};
+
+/** Someone's pay at one location. */
+type LocationPay = {
+    location_id: number;
+    location: string;
+    currency: string;
+    works_here: boolean;
+    pay_type_id: number | null;
+    history: PayLine[];
 };
 
 type StaffMember = {
@@ -67,68 +77,89 @@ type StaffMember = {
         end: string;
         location: string;
     }[];
-    pay_history: PayLine[];
+    pay: LocationPay[];
 };
 
 type PayType = { id: number; name: string; rate: Amounts | null };
 
+type LocationChoice = {
+    id: number;
+    name: string;
+    currency: string;
+    pay_types: PayType[];
+};
+
 type Props = {
     staff: StaffMember | null;
-    locations: { id: number; name: string }[];
-    payTypes: PayType[];
+    locations: LocationChoice[];
     today: string;
 };
 
 type Errors = Partial<Record<string, string>>;
 
-/** What each pay type pays is set in Pay types, so here it is only chosen. */
+/** What each pay type pays is set in the location's Pay types, so here it is only chosen. */
 function PayTypeField({
-    payTypes,
+    location,
+    name,
+    label,
     currentId,
     error,
 }: {
-    payTypes: PayType[];
-    currentId?: number;
+    location: LocationChoice;
+    name: string;
+    label: string;
+    currentId?: number | null;
     error?: string;
 }) {
-    const { currency } = usePage().props;
+    const id = `pay-type-${location.id}`;
+    const payTypesLink = (text: string) => (
+        <Link
+            href={payTypesIndex(location.id)}
+            className="underline underline-offset-4"
+        >
+            {text}
+        </Link>
+    );
 
     return (
         <div className="grid gap-2">
-            <Label htmlFor="pay_type_id">Pay type</Label>
-            <Select
-                name="pay_type_id"
-                defaultValue={currentId ? String(currentId) : undefined}
-                required
-            >
-                <SelectTrigger id="pay_type_id" className="w-full">
-                    <SelectValue placeholder="Choose a pay type" />
-                </SelectTrigger>
-                <SelectContent>
-                    {payTypes.map(({ id, name, rate }) => (
-                        <SelectItem
-                            key={id}
-                            value={String(id)}
-                            disabled={rate === null}
-                        >
-                            {name}
-                            <span className="text-muted-foreground">
-                                {formatAmounts(rate, currency)}
-                            </span>
-                        </SelectItem>
-                    ))}
-                </SelectContent>
-            </Select>
-            <p className="text-sm text-muted-foreground">
-                Rates and salaries are set in{' '}
-                <Link
-                    href={payTypesIndex()}
-                    className="underline underline-offset-4"
-                >
-                    Pay types
-                </Link>
-                .
-            </p>
+            <Label htmlFor={id}>{label}</Label>
+            {location.pay_types.length === 0 ? (
+                <p className="text-sm">
+                    {location.name} has no pay types yet.{' '}
+                    {payTypesLink('Add one first')}.
+                </p>
+            ) : (
+                <>
+                    <Select
+                        name={name}
+                        defaultValue={currentId ? String(currentId) : undefined}
+                        required
+                    >
+                        <SelectTrigger id={id} className="w-full">
+                            <SelectValue placeholder="Choose a pay type" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {location.pay_types.map(({ id, name, rate }) => (
+                                <SelectItem
+                                    key={id}
+                                    value={String(id)}
+                                    disabled={rate === null}
+                                >
+                                    {name}
+                                    <span className="text-muted-foreground">
+                                        {formatAmounts(rate, location.currency)}
+                                    </span>
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                    <p className="text-sm text-muted-foreground">
+                        Rates and salaries are set in{' '}
+                        {payTypesLink(`${location.name}’s pay types`)}.
+                    </p>
+                </>
+            )}
             <InputError message={error} />
         </div>
     );
@@ -194,7 +225,18 @@ function DetailFields({
     locations,
     today,
     errors,
-}: Pick<Props, 'staff' | 'locations' | 'today'> & { errors: Errors }) {
+    locationIds,
+    onLocationsChange,
+}: Pick<Props, 'staff' | 'locations' | 'today'> & {
+    errors: Errors;
+    locationIds: number[];
+    onLocationsChange: (ids: number[]) => void;
+}) {
+    const removed = locations.filter(
+        ({ id }) =>
+            staff?.location_ids.includes(id) && !locationIds.includes(id),
+    );
+
     return (
         <>
             <div className="grid gap-6 sm:grid-cols-2">
@@ -264,15 +306,28 @@ function DetailFields({
                             id={`location-${location.id}`}
                             name="location_ids[]"
                             value={String(location.id)}
-                            defaultChecked={staff?.location_ids.includes(
-                                location.id,
-                            )}
+                            checked={locationIds.includes(location.id)}
+                            onCheckedChange={(checked) =>
+                                onLocationsChange(
+                                    checked === true
+                                        ? [...locationIds, location.id]
+                                        : locationIds.filter(
+                                              (id) => id !== location.id,
+                                          ),
+                                )
+                            }
                         />
                         <Label htmlFor={`location-${location.id}`}>
                             {location.name}
                         </Label>
                     </div>
                 ))}
+                {removed.length > 0 && (
+                    <p className="text-sm text-muted-foreground">
+                        Pay at {removed.map(({ name }) => name).join(' and ')}{' '}
+                        stops after today.
+                    </p>
+                )}
                 <InputError message={errors.location_ids} />
             </fieldset>
         </>
@@ -501,76 +556,82 @@ function Kiosk({ staff }: { staff: StaffMember }) {
     );
 }
 
-function PayHistory({
-    staff,
+/** Each location pays them separately. */
+function PayAtLocation({
+    pay,
     onChange,
 }: {
-    staff: StaffMember;
+    pay: LocationPay;
     onChange: () => void;
 }) {
-    const { currency } = usePage().props;
-
     return (
         <SectionCard
             isFlush
-            title="Pay"
-            description="Their pay type, newest first"
+            title={`Pay at ${pay.location}`}
+            description={
+                !pay.works_here
+                    ? 'No longer works here'
+                    : pay.pay_type_id === null
+                      ? 'No pay type yet, so hours here can’t be paid'
+                      : 'Their pay type, newest first'
+            }
             action={
-                <Button variant="outline" size="sm" onClick={onChange}>
-                    Change pay type
-                </Button>
+                pay.works_here && (
+                    <Button variant="outline" size="sm" onClick={onChange}>
+                        {pay.pay_type_id === null
+                            ? 'Choose a pay type'
+                            : 'Change pay type'}
+                    </Button>
+                )
             }
         >
-            <ul className="divide-y">
-                {staff.pay_history.map((line) => (
-                    <li key={line.id} className="space-y-1 px-5 py-4 text-sm">
-                        <p className="flex items-center gap-2 font-medium">
-                            From {formatDay(line.starts_on)}
-                            {line.is_current && (
-                                <Badge variant="secondary">Now</Badge>
-                            )}
-                        </p>
-                        <p className="text-muted-foreground">
-                            {line.pay_type}:{' '}
-                            {formatAmounts(line.rate, currency)}
-                        </p>
-                    </li>
-                ))}
-            </ul>
+            {pay.history.length > 0 && (
+                <ul className="divide-y">
+                    {pay.history.map((line) => (
+                        <li
+                            key={line.id}
+                            className="space-y-1 px-5 py-4 text-sm"
+                        >
+                            <p className="flex items-center gap-2 font-medium">
+                                From {formatDay(line.starts_on)}
+                                {line.is_current && (
+                                    <Badge variant="secondary">Now</Badge>
+                                )}
+                            </p>
+                            <p className="text-muted-foreground">
+                                {line.pay_type
+                                    ? `${line.pay_type}: ${formatAmounts(line.rate, pay.currency)}`
+                                    : 'No longer paid here'}
+                            </p>
+                        </li>
+                    ))}
+                </ul>
+            )}
         </SectionCard>
     );
 }
 
-export default function StaffForm({
-    staff,
-    locations,
-    payTypes,
-    today,
-}: Props) {
-    const [openDialog, setOpenDialog] = useState<'pay' | 'status' | null>(null);
-    const currentPay = staff?.pay_history.find((line) => line.is_current);
+export default function StaffForm({ staff, locations, today }: Props) {
+    const [isChangingStatus, setIsChangingStatus] = useState(false);
+    // The location whose pay type is being changed.
+    const [changingPay, setChangingPay] = useState<LocationPay | null>(null);
+    const payLocation = locations.find(
+        ({ id }) => id === changingPay?.location_id,
+    );
+    const [locationIds, setLocationIds] = useState(staff?.location_ids ?? []);
     const [pin, setPin] = useState(randomPin);
 
-    if (!staff && (locations.length === 0 || payTypes.length === 0)) {
+    if (!staff && locations.length === 0) {
         return (
             <div className="max-w-2xl px-4 py-6">
                 <Head title="Add staff" />
                 <Heading
                     title="Add staff"
-                    description="Before adding staff, you need at least one active location and one active pay type."
+                    description="Before adding staff, you need at least one active location with a pay type."
                 />
-                <div className="flex gap-2">
-                    {locations.length === 0 && (
-                        <Button asChild>
-                            <Link href={locationsIndex()}>Add a location</Link>
-                        </Button>
-                    )}
-                    {payTypes.length === 0 && (
-                        <Button asChild>
-                            <Link href={payTypesIndex()}>Add a pay type</Link>
-                        </Button>
-                    )}
-                </div>
+                <Button asChild>
+                    <Link href={locationsIndex()}>Add a location</Link>
+                </Button>
             </div>
         );
     }
@@ -592,7 +653,7 @@ export default function StaffForm({
                     {staff && (
                         <Button
                             variant="outline"
-                            onClick={() => setOpenDialog('status')}
+                            onClick={() => setIsChangingStatus(true)}
                         >
                             {staff.is_active ? 'Deactivate' : 'Activate'}
                         </Button>
@@ -620,6 +681,8 @@ export default function StaffForm({
                                         locations={locations}
                                         today={today}
                                         errors={errors}
+                                        locationIds={locationIds}
+                                        onLocationsChange={setLocationIds}
                                     />
                                     {staff && (
                                         <Button disabled={processing}>
@@ -632,12 +695,29 @@ export default function StaffForm({
                                     <>
                                         <SectionCard
                                             title="Pay"
-                                            description="Applies from the start date"
+                                            description={
+                                                locationIds.length === 0
+                                                    ? 'Choose their locations first'
+                                                    : 'Applies from the start date'
+                                            }
                                         >
-                                            <PayTypeField
-                                                payTypes={payTypes}
-                                                error={errors.pay_type_id}
-                                            />
+                                            {locations
+                                                .filter(({ id }) =>
+                                                    locationIds.includes(id),
+                                                )
+                                                .map((location) => (
+                                                    <PayTypeField
+                                                        key={location.id}
+                                                        location={location}
+                                                        name={`pay_type_ids[${location.id}]`}
+                                                        label={`Pay type at ${location.name}`}
+                                                        error={
+                                                            (errors as Errors)[
+                                                                `pay_type_ids.${location.id}`
+                                                            ]
+                                                        }
+                                                    />
+                                                ))}
                                         </SectionCard>
                                         <SectionCard
                                             title="Kiosk"
@@ -661,10 +741,13 @@ export default function StaffForm({
 
                     {staff && (
                         <div className="grid min-w-0 gap-4">
-                            <PayHistory
-                                staff={staff}
-                                onChange={() => setOpenDialog('pay')}
-                            />
+                            {staff.pay.map((pay) => (
+                                <PayAtLocation
+                                    key={pay.location_id}
+                                    pay={pay}
+                                    onChange={() => setChangingPay(pay)}
+                                />
+                            ))}
                             <AppInvite staff={staff} />
                             {staff.is_active && <Kiosk staff={staff} />}
                         </div>
@@ -674,30 +757,34 @@ export default function StaffForm({
 
             {staff && (
                 <Dialog
-                    open={openDialog !== null}
-                    onOpenChange={(open) => !open && setOpenDialog(null)}
+                    open={changingPay !== null}
+                    onOpenChange={(open) => !open && setChangingPay(null)}
                 >
-                    {openDialog === 'pay' && (
+                    {changingPay && payLocation && (
                         <DialogContent className="max-h-[90svh] overflow-y-auto">
                             <DialogHeader>
-                                <DialogTitle>Change pay type</DialogTitle>
+                                <DialogTitle>
+                                    Pay type at {payLocation.name}
+                                </DialogTitle>
                                 <DialogDescription>
-                                    Earlier shifts keep the old pay type. To
-                                    correct a mistake, use the same start date
-                                    as the line in the history.
+                                    {changingPay.history.length === 0
+                                        ? 'It is only for this location, and also covers any earlier shifts here.'
+                                        : 'Earlier shifts keep the old pay type. To correct a mistake, use the same start date as the line in the history.'}
                                 </DialogDescription>
                             </DialogHeader>
                             <Form
                                 {...StaffController.changePay.form(staff.id)}
                                 options={{ preserveScroll: true }}
-                                onSuccess={() => setOpenDialog(null)}
+                                onSuccess={() => setChangingPay(null)}
                                 className="space-y-6"
                             >
                                 {({ processing, errors }) => (
                                     <>
                                         <PayTypeField
-                                            payTypes={payTypes}
-                                            currentId={currentPay?.pay_type_id}
+                                            location={payLocation}
+                                            name="pay_type_id"
+                                            label="Pay type"
+                                            currentId={changingPay.pay_type_id}
                                             error={errors.pay_type_id}
                                         />
                                         <div className="grid gap-2">
@@ -708,6 +795,12 @@ export default function StaffForm({
                                                 id="starts_on"
                                                 name="starts_on"
                                                 type="date"
+                                                defaultValue={
+                                                    changingPay.history
+                                                        .length === 0
+                                                        ? today
+                                                        : undefined
+                                                }
                                                 className="w-44"
                                                 aria-describedby="starts-hint"
                                                 required
@@ -719,7 +812,7 @@ export default function StaffForm({
                                                 Any day. If a salary starts or
                                                 stops partway through a month,
                                                 you enter that month’s salary in
-                                                Hours and pay.
+                                                this location’s Hours and pay.
                                             </p>
                                             <InputError
                                                 message={errors.starts_on}
@@ -734,7 +827,13 @@ export default function StaffForm({
                                                     Cancel
                                                 </Button>
                                             </DialogClose>
-                                            <Button disabled={processing}>
+                                            <Button
+                                                disabled={
+                                                    processing ||
+                                                    payLocation.pay_types
+                                                        .length === 0
+                                                }
+                                            >
                                                 Save
                                             </Button>
                                         </DialogFooter>
@@ -743,83 +842,78 @@ export default function StaffForm({
                             </Form>
                         </DialogContent>
                     )}
-                    {openDialog === 'status' && (
-                        <DialogContent>
-                            <DialogHeader>
-                                <DialogTitle>
-                                    {staff.is_active
-                                        ? 'Deactivate'
-                                        : 'Activate'}{' '}
-                                    {staff.name}?
-                                </DialogTitle>
-                                <DialogDescription>
-                                    {staff.is_active
-                                        ? 'Their access ends straight away. Their history is kept, and you can activate them again.'
-                                        : 'They can be given shifts again.'}
-                                </DialogDescription>
-                            </DialogHeader>
-                            {staff.is_active &&
-                                staff.future_shifts.length > 0 && (
-                                    <div className="space-y-2 text-sm">
-                                        <p className="font-medium">
-                                            These future shifts will be removed:
-                                        </p>
-                                        <ul className="max-h-48 list-disc space-y-1 overflow-y-auto pl-5">
-                                            {staff.future_shifts.map(
-                                                (shift) => (
-                                                    <li key={shift.id}>
-                                                        {formatShortDay(
-                                                            shift.day,
-                                                        )}
-                                                        ,{' '}
-                                                        {formatTime(
-                                                            shift.start,
-                                                        )}{' '}
-                                                        –{' '}
-                                                        {formatTime(shift.end)}{' '}
-                                                        at {shift.location}
-                                                    </li>
-                                                ),
-                                            )}
-                                        </ul>
-                                    </div>
-                                )}
-                            <Form
-                                {...StaffController.updateStatus.form(staff.id)}
-                                options={{ preserveScroll: true }}
-                                onSuccess={() => setOpenDialog(null)}
-                            >
-                                {({ processing, errors }) => (
-                                    <>
-                                        <input
-                                            type="hidden"
-                                            name="is_active"
-                                            value={staff.is_active ? '0' : '1'}
-                                        />
-                                        <InputError
-                                            message={errors.is_active}
-                                            className="mb-4"
-                                        />
-                                        <DialogFooter>
-                                            <DialogClose asChild>
-                                                <Button
-                                                    type="button"
-                                                    variant="secondary"
-                                                >
-                                                    Cancel
-                                                </Button>
-                                            </DialogClose>
-                                            <Button disabled={processing}>
-                                                {staff.is_active
-                                                    ? 'Deactivate'
-                                                    : 'Activate'}
+                </Dialog>
+            )}
+
+            {staff && (
+                <Dialog
+                    open={isChangingStatus}
+                    onOpenChange={setIsChangingStatus}
+                >
+                    <DialogContent>
+                        <DialogHeader>
+                            <DialogTitle>
+                                {staff.is_active ? 'Deactivate' : 'Activate'}{' '}
+                                {staff.name}?
+                            </DialogTitle>
+                            <DialogDescription>
+                                {staff.is_active
+                                    ? 'Their access ends straight away. Their history is kept, and you can activate them again.'
+                                    : 'They can be given shifts again.'}
+                            </DialogDescription>
+                        </DialogHeader>
+                        {staff.is_active && staff.future_shifts.length > 0 && (
+                            <div className="space-y-2 text-sm">
+                                <p className="font-medium">
+                                    These future shifts will be removed:
+                                </p>
+                                <ul className="max-h-48 list-disc space-y-1 overflow-y-auto pl-5">
+                                    {staff.future_shifts.map((shift) => (
+                                        <li key={shift.id}>
+                                            {formatShortDay(shift.day)},{' '}
+                                            {formatTime(shift.start)} –{' '}
+                                            {formatTime(shift.end)} at{' '}
+                                            {shift.location}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                        <Form
+                            {...StaffController.updateStatus.form(staff.id)}
+                            options={{ preserveScroll: true }}
+                            onSuccess={() => setIsChangingStatus(false)}
+                        >
+                            {({ processing, errors }) => (
+                                <>
+                                    <input
+                                        type="hidden"
+                                        name="is_active"
+                                        value={staff.is_active ? '0' : '1'}
+                                    />
+                                    <InputError
+                                        message={errors.is_active}
+                                        className="mb-4"
+                                    />
+                                    <DialogFooter>
+                                        <DialogClose asChild>
+                                            <Button
+                                                type="button"
+                                                variant="secondary"
+                                            >
+                                                Cancel
                                             </Button>
-                                        </DialogFooter>
-                                    </>
-                                )}
-                            </Form>
-                        </DialogContent>
-                    )}
+                                        </DialogClose>
+                                        <Button disabled={processing}>
+                                            {staff.is_active
+                                                ? 'Deactivate'
+                                                : 'Activate'}
+                                        </Button>
+                                    </DialogFooter>
+                                </>
+                            )}
+                        </Form>
+                    </DialogContent>
                 </Dialog>
             )}
         </>

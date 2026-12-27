@@ -11,7 +11,6 @@ declare module '@inertiajs/core' {
     export interface InertiaConfig {
         sharedPageProps: {
             brand: { name: string; logoUrl: string | null };
-            currency: string;
             auth: Auth;
             location: CurrentLocation | null;
             /** Every active location, to switch between. */
