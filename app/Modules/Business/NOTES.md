@@ -7,7 +7,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 ## How it works
 
 1. `php artisan owner:create` creates the only owner login. There is no public sign-up.
-2. One `business_settings` row holds everything. Until it is saved, `BusinessSetting::current()` returns the starting values.
+2. One `business_settings` row holds everything. Until it is saved, `BusinessSetting::current()` returns the starting values. `php artisan db:seed` saves them on a new copy, and never changes settings that are already saved.
 3. The brand name and logo are shared with every admin page, including login, by `HandleInertiaRequests`.
 4. The sun or moon button at the top right of every admin page switches between light, dark and same as the device. The choice is kept in that browser, not in the database.
 5. Every admin page, including login, is under `/admin`, and `/` goes there. Pages staff open from an email are outside it, because the staff app reads the invite link.
@@ -53,7 +53,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 - Pretend time moves the server's clock for every admin page and app request. Logins keep the real time.
 - Notifications are also written to storage/logs/laravel.log, so they can be checked without a phone.
 - Pretend place replaces where every phone says it is.
-- `php artisan db:seed` adds made-up locations, staff, rota, attendance and requests around today's date, and prints each person's kiosk PIN. It keeps what is already there, adds the data only once, and refuses in production. Everything is in database/seeders/DatabaseSeeder.php, tested in tests/Feature/SeederTest.php.
+- `php artisan db:seed DemoSeeder` adds made-up locations, staff, rota, attendance and requests around today's date, and prints each person's kiosk PIN. It keeps what is already there, adds the data only once, and refuses in production. Everything is in database/seeders/DemoSeeder.php, tested in tests/Feature/SeederTest.php.
 
 ## Backups
 
