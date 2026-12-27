@@ -48,7 +48,8 @@ export function useCurrentUrl(): UseCurrentUrlReturn {
         const comparePath = (path: string): boolean =>
             // Other pages' addresses start with these two, so they must match exactly.
             startsWith && path !== home.url() && path !== locations.url()
-                ? urlToCompare.startsWith(path)
+                ? // Whole parts only, so /pay isn't a parent of /pay-types.
+                  `${urlToCompare}/`.startsWith(`${path}/`)
                 : path === urlToCompare;
 
         if (!urlString.startsWith('http')) {

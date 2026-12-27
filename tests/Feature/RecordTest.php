@@ -271,11 +271,13 @@ test('automatic approval leaves unplanned work, location requests and waiting re
         ->and(AttendanceRecord::whereNotNull('approved_at')->count())->toBe(0);
 });
 
-test('a time the owner enters is marked as theirs', function () {
+test('a time entered by the owner or a manager is marked as entered by hand', function () {
     $record = makeRecord(makeShift($this->sam), '2026-12-29 09:12', '2026-12-29 17:00', changes: ['clocked_in_with' => ClockMethod::App, 'clocked_out_with' => ClockMethod::Kiosk]);
     $this->put(route('records.update', $record), times())->assertSessionHasNoErrors();
 
     expect($record->refresh()->clocked_in_with)->toBe(ClockMethod::Owner)->and($record->clocked_out_with)->toBe(ClockMethod::Kiosk);
+    // Whoever is looking, manager or owner.
+    $this->get(route('records.show', $record))->assertInertia(fn (Assert $page) => $page->where('record.clocked_in_with', 'Entered by hand'));
 });
 
 test('an added record must be at the shift’s location, or one the person is assigned to', function () {

@@ -16,7 +16,7 @@ enum ClockMethod: string
         return match ($this) {
             self::App => 'Staff app',
             self::Kiosk => 'Kiosk',
-            self::Owner => 'Entered by you',
+            self::Owner => 'Entered by hand',
         };
     }
 }
