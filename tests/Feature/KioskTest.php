@@ -65,7 +65,7 @@ test('someone with permission turns kiosk mode on, and only their PIN turns it o
     $account = signInTablet($location);
     $account->currentAccessToken()->forceFill(['push_token' => 'ExponentPushToken[a]'])->save();
     $samsPin = givePin(makeStaff());
-    $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertExactJson(['can_use' => true, 'needs_photo' => true, 'locations' => [['id' => $location->id, 'name' => $location->name]]]);
+    $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertExactJson(['can_use' => true, 'needs_photo' => true, 'locations' => [['id' => $location->id, 'name' => $location->name, 'needs_photo' => true]]]);
 
     tablet($account, 'on', ['location_id' => $location->id])->assertOk()->assertExactJson(['location' => $location->name]);
     expect(Kiosk::sole()->location_id)->toBe($location->id)->and($account->currentAccessToken()->refresh()->push_token)->toBeNull();
@@ -308,11 +308,12 @@ test('each location decides whether its kiosk takes photos', function () {
     kiosk($pin, 'clock_in', ['without_shift' => '1', 'photo' => null], $noPhotos)->assertOk();
     kiosk($pin, 'clock_out', ['photo' => null], $photos)->assertJsonValidationErrors('photo');
 
-    // The app asks before a location is chosen, so one with photos is enough.
+    // Each location says so itself. Older apps read the shared one, so one with photos is enough.
     $account = Staff::query()->where('name', 'Morgan Miles High Street')->sole();
     $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertJsonPath('needs_photo', false);
     $account->locations()->attach($photos);
-    $this->actingAs($account->fresh(), 'staff')->getJson('/api/kiosk')->assertJsonPath('needs_photo', true);
+    $answer = $this->actingAs($account->fresh(), 'staff')->getJson('/api/kiosk')->assertJsonPath('needs_photo', true);
+    expect(collect($answer->json('locations'))->pluck('needs_photo', 'id')->all())->toEqual([$noPhotos->id => false, $photos->id => true]);
 });
 
 test('a photo of another location is not found', function () {

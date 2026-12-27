@@ -42,7 +42,7 @@ class StaffAppController extends Controller
         $validated = $request->validate([
             'password' => ['required', 'string', Password::default(), 'confirmed'],
             'device_name' => ['required', 'string', 'max:100'],
-        ]);
+        ], ['password.confirmed' => 'The passwords don’t match.']);
         $staff = $this->loginService->acceptInvite($code, $validated['password']) ?? $this->refuseInvite();
 
         return $this->signIn($staff, $validated['device_name']);

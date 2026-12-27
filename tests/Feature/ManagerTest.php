@@ -110,7 +110,7 @@ test('a manager’s password follows the password rules', function () {
 
     $accept('short1')->assertSessionHasErrors('password');
     $accept('long-enough-but-no-number')->assertSessionHasErrors('password');
-    $accept('long-enough-1', 'something-else')->assertSessionHasErrors('password');
+    $accept('long-enough-1', 'something-else')->assertSessionHasErrors(['password' => 'The passwords don’t match.']);
     expect($manager->refresh()->joined_at)->toBeNull();
     $accept('long-enough-1')->assertSessionHasNoErrors();
 });
