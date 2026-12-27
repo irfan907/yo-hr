@@ -8,6 +8,7 @@ import {
     Settings,
     Sun,
     Users,
+    Wallet,
 } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavMain } from '@/components/nav-main';
@@ -25,49 +26,31 @@ import { index as attendance } from '@/routes/attendance';
 import { home } from '@/routes';
 import { edit } from '@/routes/business-settings';
 import { index as locations } from '@/routes/locations';
+import { index as pay } from '@/routes/pay';
 import { index as payTypes } from '@/routes/pay-types';
 import { index as rota } from '@/routes/rota';
 import { index as staff } from '@/routes/staff';
 import { edit as testTools } from '@/routes/test-tools';
 import type { NavItem } from '@/types';
 
-const mainNavItems: NavItem[] = [
-    {
-        title: 'Today',
-        href: home(),
-        icon: Sun,
-    },
-    {
-        title: 'Rota',
-        href: rota(),
-        icon: CalendarDays,
-    },
-    {
-        title: 'Attendance',
-        href: attendance(),
-        icon: ClipboardCheck,
-    },
-    {
-        title: 'Locations',
-        href: locations(),
-        icon: MapPin,
-    },
-    {
-        title: 'Pay types',
-        href: payTypes(),
-        icon: Banknote,
-    },
-    {
-        title: 'Staff',
-        href: staff(),
-        icon: Users,
-    },
-    {
-        title: 'Settings',
-        href: edit(),
-        icon: Settings,
-    },
+const dailyItems: NavItem[] = [
+    { title: 'Today', href: home(), icon: Sun },
+    { title: 'Rota', href: rota(), icon: CalendarDays },
+    { title: 'Attendance', href: attendance(), icon: ClipboardCheck },
+    { title: 'Hours and pay', href: pay(), icon: Wallet },
 ];
+
+const setupItems: NavItem[] = [
+    { title: 'Staff', href: staff(), icon: Users },
+    { title: 'Locations', href: locations(), icon: MapPin },
+    { title: 'Pay types', href: payTypes(), icon: Banknote },
+];
+
+const settingsItem: NavItem = {
+    title: 'Settings',
+    href: edit(),
+    icon: Settings,
+};
 
 const testToolsItem: NavItem = {
     title: 'Test tools',
@@ -93,16 +76,19 @@ export function AppSidebar() {
             </SidebarHeader>
 
             <SidebarContent>
-                <NavMain
-                    items={
-                        hasTestTools
-                            ? [...mainNavItems, testToolsItem]
-                            : mainNavItems
-                    }
-                />
+                <NavMain items={dailyItems} />
+                <NavMain label="Set up" items={setupItems} />
             </SidebarContent>
 
             <SidebarFooter>
+                <NavMain
+                    className="p-0"
+                    items={
+                        hasTestTools
+                            ? [testToolsItem, settingsItem]
+                            : [settingsItem]
+                    }
+                />
                 <NavUser />
             </SidebarFooter>
         </Sidebar>

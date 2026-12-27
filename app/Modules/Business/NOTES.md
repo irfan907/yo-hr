@@ -11,6 +11,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 3. The brand name and logo are shared with every admin page, including login, by `HandleInertiaRequests`.
 4. The sun or moon button at the top right of every admin page switches between light, dark and same as the device. The choice is kept in that browser, not in the database.
 5. Every admin page, including login, is under `/admin`, and `/` goes there. Pages staff open from an email are outside it, because the staff app reads the invite link.
+6. The menu has everyday pages first (Today, Rota, Attendance, Hours and pay), then Set up (Staff, Locations, Pay types), with Settings at the bottom.
 
 ## Rules
 
@@ -31,6 +32,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 - Models: BusinessSetting, Location
 - Currency list: app/Enums/Currency.php
 - Pages: resources/js/pages/business/settings.tsx, resources/js/pages/business/locations.tsx
+- Menu: resources/js/components/app-sidebar.tsx
 - Light and dark switch: resources/js/components/appearance-menu.tsx
 - Owner's own email and password: app/Http/Controllers/Settings (from the starter kit)
 - Owner creation: routes/console.php
