@@ -24,7 +24,7 @@ beforeEach(function () {
 /** What the Managers page sends. */
 function managerForm(array $changes = []): array
 {
-    return ['name' => 'Morgan Miles', 'email' => 'Morgan@Example.com', 'can_manage_pay' => '1', 'staff_id' => null, 'location_ids' => [Location::query()->firstOrFail()->id], ...$changes];
+    return ['name' => 'Morgan Miles', 'email' => 'Morgan@Example.com', 'can_manage_pay' => '1', 'auto_approves_own_hours' => '0', 'staff_id' => null, 'location_ids' => [Location::query()->firstOrFail()->id], ...$changes];
 }
 
 function managerInviteCode(User $manager): string
@@ -176,7 +176,7 @@ test('the owner’s own login can’t be changed on the Managers page', function
 });
 
 test('no form can make someone an owner or give them more', function () {
-    $extra = ['is_owner' => '1', 'can_manage_pay' => '1', 'staff_id' => makeStaff()->id, 'joined_at' => '2026-01-01', 'location_ids' => [$this->station->id], 'locations' => [$this->station->id]];
+    $extra = ['is_owner' => '1', 'can_manage_pay' => '1', 'auto_approves_own_hours' => '1', 'staff_id' => makeStaff()->id, 'joined_at' => '2026-01-01', 'location_ids' => [$this->station->id], 'locations' => [$this->station->id]];
     $this->post(route('managers.store'), managerForm(['is_owner' => '1', 'joined_at' => '2026-01-01']))->assertSessionHasNoErrors();
     $added = User::query()->where('email', 'morgan@example.com')->sole();
     $this->put(route('managers.update', $added), managerForm(['is_owner' => '1']))->assertSessionHasNoErrors();
@@ -188,7 +188,7 @@ test('no form can make someone an owner or give them more', function () {
     $this->put(route('user-password.update'), ['current_password' => 'password', ...NEW_PASSWORD, ...$extra])->assertSessionHasNoErrors();
     $this->post(route('manager-invite.accept', managerInviteCode(invitedManager('other@example.com'))), [...NEW_PASSWORD, ...$extra])->assertSessionHasNoErrors();
 
-    expect($manager->refresh()->only(['name', 'is_owner', 'can_manage_pay', 'staff_id']))->toBe(['name' => 'Morgan', 'is_owner' => false, 'can_manage_pay' => false, 'staff_id' => null])
+    expect($manager->refresh()->only(['name', 'is_owner', 'can_manage_pay', 'auto_approves_own_hours', 'staff_id']))->toBe(['name' => 'Morgan', 'is_owner' => false, 'can_manage_pay' => false, 'auto_approves_own_hours' => false, 'staff_id' => null])
         ->and($manager->locations()->pluck('locations.id')->all())->toBe([$this->high->id])
         ->and(User::query()->where('is_owner', true)->sole()->is($this->owner))->toBeTrue();
 });
@@ -233,4 +233,16 @@ test('logins from before managers become the owner’s, and it can be undone onl
     } finally {
         DB::setDefaultConnection($usual);
     }
+});
+
+test('the owner decides whether a manager’s own hours are approved automatically', function () {
+    $this->post(route('managers.store'), managerForm())->assertSessionHasNoErrors();
+    $manager = User::query()->where('is_owner', false)->sole();
+    expect($manager->auto_approves_own_hours)->toBeFalse();
+
+    $this->put(route('managers.update', $manager), managerForm(['auto_approves_own_hours' => '1']))->assertSessionHasNoErrors();
+
+    expect($manager->refresh()->auto_approves_own_hours)->toBeTrue()
+        ->and(ChangeLog::query()->where('action', 'manager changed')->sole()->new_values['auto_approves_own_hours'])->toBeTrue();
+    $this->get(route('managers.index'))->assertInertia(fn (Assert $page) => $page->where('managers.0.auto_approves_own_hours', true));
 });

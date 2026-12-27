@@ -53,6 +53,7 @@ Every admin screen shows one location. “The owner” below also means a manage
 
 - Off until the owner turns it on in Location settings. It happens when someone clocks out, in any way.
 - Only for a planned shift with no flags and no waiting request.
+- A manager's own hours always wait, at every location, unless the owner ticked "Approve their own hours automatically" for them on the Managers page.
 - An early clock-in within the allowed time (a setting) is approved as Don't count, so hours start at the planned start. The owner can reopen the record to count it. If the owner already answered, that answer stays.
 - Records already waiting, and ones the owner corrects or reopens, still need the owner.
 

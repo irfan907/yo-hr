@@ -10,6 +10,7 @@ use App\Models\ChangeLog;
 use App\Models\Shift;
 use App\Models\Staff;
 use App\Models\StaffRequest;
+use App\Models\User;
 use App\Modules\Pay\PayService;
 use App\Notifications\StaffAlert;
 use Carbon\CarbonImmutable;
@@ -146,9 +147,14 @@ class RecordService
      * For someone who has just clocked out, if the owner turned automatic approval on.
      * An allowed early clock-in is approved too, without counting the early minutes, as before any answer.
      * Anything else with a flag, a waiting request or no planned shift still waits for the owner.
+     * So do a manager's own hours, unless the owner allowed it for them.
      */
     public function approveIfNothingToCheck(AttendanceRecord $record): void
     {
+        if ($this->isManagerWhoWaits($record->staff)) {
+            return;
+        }
+
         $hasRequest = StaffRequest::query()->where('attendance_record_id', $record->id)->where('status', RequestStatus::Waiting)->exists();
         $earlyMinutes = $record->earlyMinutes();
 
@@ -163,6 +169,22 @@ class RecordService
         } else {
             $record->discardChanges();
         }
+    }
+
+    /**
+     * Someone whose access ended has no locations, so they are like any other staff.
+     */
+    private function isManagerWhoWaits(Staff $staff): bool
+    {
+        return User::query()
+            ->where('is_owner', false)
+            ->where('auto_approves_own_hours', false)
+            ->whereHas('locations')
+            // The same two ways as User::ownStaffId().
+            ->where(fn (Builder $query) => $query
+                ->where('staff_id', $staff->id)
+                ->orWhere(fn (Builder $query) => $query->whereNull('staff_id')->where('email', $staff->email)))
+            ->exists();
     }
 
     public function reopen(AttendanceRecord $record, string $reason): void
