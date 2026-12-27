@@ -51,12 +51,12 @@ it('adds test data for every part of the system, whatever the day', function (st
 
     actingAs(User::query()->sole());
 
-    foreach (['home', 'pay.index', 'locations.index', 'pay-types.index', 'staff.index'] as $page) {
+    foreach (['home', 'locations.index', 'staff.index', 'staff.create'] as $page) {
         $this->get(route($page))->assertOk();
     }
 
     foreach (Location::query()->get() as $location) {
-        foreach (['attendance.today', 'rota.index', 'attendance.index', 'locations.edit', 'locations.history'] as $page) {
+        foreach (['attendance.today', 'rota.index', 'attendance.index', 'pay.index', 'pay-types.index', 'locations.edit', 'locations.history'] as $page) {
             $this->get(route($page, $location))->assertOk();
         }
     }

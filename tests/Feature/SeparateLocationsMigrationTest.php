@@ -19,7 +19,7 @@ test('each location starts with the rules, Off days and requests the whole busin
     $requests = [$ask($sam->id, $record->id), $ask($sam->id, day: '2026-12-29'), $ask($priya->id), $ask($sam->id)];
     OffDay::create(['location_id' => $high->id, 'staff_id' => $sam->id, 'day' => '2026-12-31']);
     OffDay::create(['location_id' => $station->id, 'staff_id' => $sam->id, 'day' => '2026-12-31']);
-    DB::table('business_settings')->insert(['brand_name' => 'Corner Cafe', 'brand_colour' => '#fde047', 'currency' => 'GBP']);
+    DB::table('business_settings')->insert(['brand_name' => 'Corner Cafe', 'brand_colour' => '#fde047']);
 
     $migration->down();
     expect(DB::table('off_days')->count())->toBe(1);

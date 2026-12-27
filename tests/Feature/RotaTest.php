@@ -196,9 +196,10 @@ test('copied shifts keep their local time when the clocks change', function () {
 });
 
 test('planned hours are for one location and take off only unpaid breaks', function () {
-    $staff = makeStaff('Sam Shaw', makePayType(paidBreakMinutes: 20), makeLocation('High Street'));
+    makeLocation();
     $station = makeLocation('Station Road');
-    $staff->locations()->attach($station);
+    // Nothing of the break is paid at the first one.
+    $staff = makeStaff('Sam Shaw', [makePayType(), makePayType(paidBreakMinutes: 20, location: $station)]);
     $this->post(route('shifts.store'), shiftInput($staff));
     $this->post(route('shifts.store', $station), shiftInput($staff, ['day' => '2026-12-30']));
 
@@ -325,7 +326,7 @@ test('the day view has that day and night shifts still running from the day befo
 
 test('the person view has one person’s whole weeks for a month, at this location', function () {
     $high = makeLocation('High Street');
-    $sam = makeStaff('Sam Shaw', makePayType(PayKind::SalaryOvertime), $high);
+    $sam = makeStaff('Sam Shaw', makePayType(PayKind::SalaryOvertime, location: $high));
     $sam->locations()->attach($station = makeLocation('Station Road'));
     makeShift($sam, '2026-12-01 09:00', '2026-12-01 17:00');
     makeShift($sam, '2027-01-03 09:00', '2027-01-03 17:00', ['location_id' => $station->id]);

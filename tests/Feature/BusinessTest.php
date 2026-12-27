@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\Currency;
 use App\Enums\RequestType;
 use App\Models\BusinessSetting;
 use App\Models\Location;
@@ -16,7 +17,6 @@ function validBusinessSettings(array $changes = []): array
     return [
         'brand_name' => 'Corner Cafe',
         'brand_colour' => '#fde047',
-        'currency' => 'EUR',
         ...$changes,
     ];
 }
@@ -53,7 +53,7 @@ test('settings start with the values in the build plan', function () {
         ->get(route('business-settings.edit'))
         ->assertInertia(fn (Assert $page) => $page
             ->component('business/settings')
-            ->where('settings.currency', 'GBP'));
+            ->where('settings.brand_name', config('app.name')));
 
     $this->get(route('locations.edit', makeLocation()))->assertInertia(fn (Assert $page) => $page
         ->component('business/location-settings')
@@ -62,7 +62,9 @@ test('settings start with the values in the build plan', function () {
         ->where('settings.earliest_clock_in_minutes', 15)
         ->where('settings.missed_clock_out_minutes', 120)
         ->where('settings.auto_approves_records', false)
-        ->where('settings.takes_kiosk_photos', true));
+        ->where('settings.takes_kiosk_photos', true)
+        ->where('settings.currency', 'GBP')
+        ->has('currencies'));
 });
 
 test('the owner can change the settings and there is only ever one row', function () {
@@ -134,7 +136,6 @@ test('wrong settings are refused', function (string $field, mixed $value) {
     'no brand name' => ['brand_name', ''],
     'colour name' => ['brand_colour', 'red'],
     'short colour code' => ['brand_colour', '#fff'],
-    'unknown currency' => ['currency', 'XYZ'],
     'svg logo' => fn () => ['logo', UploadedFile::fake()->createWithContent('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>')],
     'logo too large' => fn () => ['logo', UploadedFile::fake()->image('logo.png')->size(1025)],
 ]);
@@ -176,6 +177,7 @@ function validLocationSettings(array $changes = []): array
         'missed_clock_out_minutes' => 120,
         'auto_approves_records' => false,
         'takes_kiosk_photos' => true,
+        'currency' => 'GBP',
         ...$changes,
     ];
 }
@@ -310,6 +312,7 @@ test('wrong clock-in rules are refused', function (string $field, mixed $value) 
     'part minutes' => ['earliest_clock_in_minutes', 1.5],
     'clock-in open too early' => ['earliest_clock_in_minutes', 241],
     'no missed clock-out time' => ['missed_clock_out_minutes', 0],
+    'unknown currency' => ['currency', 'XYZ'],
 ]);
 
 test('clock-in rules are saved for one location, with a history', function () {
@@ -329,6 +332,18 @@ test('clock-in rules are saved for one location, with a history', function () {
         ->where('entries.0.by', 'Olive Owner')
         ->where('entries.0.details', fn ($details) => $details->count() === 5 && $details->contains(fn ($detail) => $detail['old'] === '5' && $detail['new'] === '10')));
     $this->get(route('locations.history', $stationRoad))->assertInertia(fn (Assert $page) => $page->has('entries', 0));
+});
+
+test('each location has its own currency', function () {
+    $this->actingAs(User::factory()->create());
+    [$highStreet, $dublin] = [makeLocation(), makeLocation('Dublin')];
+
+    $this->put(route('locations.update', $dublin), validLocationSettings(['name' => 'Dublin', 'currency' => 'EUR']))->assertSessionHasNoErrors();
+
+    expect($dublin->refresh()->currency)->toBe(Currency::EUR)->and($highStreet->refresh()->currency)->toBe(Currency::GBP);
+    $this->get(route('pay-types.index', $dublin))->assertInertia(fn (Assert $page) => $page->where('location.currency', 'EUR'));
+    $this->get(route('locations.history', $dublin))->assertInertia(fn (Assert $page) => $page
+        ->where('entries.0.details.0', ['label' => 'Currency', 'old' => 'GBP', 'new' => 'EUR', 'is_changed' => true]));
 });
 
 test('without an active location, the owner is sent to add one', function () {
@@ -370,6 +385,6 @@ test('every page of a location says which one is open', function () {
     $station = makeLocation('Station Road');
 
     $this->actingAs(User::factory()->create())->get(route('attendance.today', $station))->assertInertia(fn (Assert $page) => $page
-        ->where('location', ['id' => $station->id, 'name' => 'Station Road', 'is_active' => true])
+        ->where('location', ['id' => $station->id, 'name' => 'Station Road', 'is_active' => true, 'currency' => 'GBP'])
         ->where('locationChoices.0.name', 'High Street')->where('locationChoices.1.name', 'Station Road'));
 });

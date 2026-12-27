@@ -251,11 +251,12 @@ test('finalising payroll deletes that period’s photos and nothing else', funct
         ->and($january->photos()->count())->toBe(1)
         ->and(Storage::disk('local')->allFiles())->toBe([$january->photos->first()->path])
         ->and($december->refresh()->clocked_out_at->format('H:i'))->toBe('17:00')
-        ->and(ChangeLog::query()->firstWhere('action', 'payroll finalised')->new_values)->toBe(['photos_deleted' => 2]);
+        ->and(ChangeLog::query()->firstWhere('action', 'payroll finalised')->new_values)->toBe(['period' => '1 Dec 2026 to 31 Dec 2026', 'photos_deleted' => 2]);
     $this->get(route('pay.index', ['period' => 'month', 'date' => '2026-12-01']))->assertInertia(fn ($page) => $page->where('finalised_on', '2027-01-05'));
 });
 
 test('payroll cannot be finalised before the period is over', function () {
+    makeLocation();
     $this->actingAs(User::factory()->create())->post(route('pay.finalise'), ['period' => 'month', 'date' => '2026-12-01'])->assertSessionHasErrors('finalise');
 });
 

@@ -21,14 +21,16 @@ beforeEach(function () {
 
 function validStaff(array $changes = []): array
 {
+    $location = Location::first() ?? makeLocation();
+
     return [
         'name' => 'Priya Patel',
         'email' => 'Priya@Example.com',
         'phone' => '07700 900123',
         'job_role' => 'Barista',
         'start_date' => '2026-12-28',
-        'location_ids' => [(Location::first() ?? makeLocation())->id],
-        'pay_type_id' => (PayType::first() ?? makePayType())->id,
+        'location_ids' => [$location->id],
+        'pay_type_ids' => [$location->id => (PayType::first() ?? makePayType())->id],
         ...$changes,
     ];
 }
@@ -47,10 +49,13 @@ function managerInput(array $changes = []): array
 test('guests cannot open staff or pay types', function (string $route) {
     auth()->logout();
 
+    makeLocation();
+
     $this->get(route($route))->assertRedirect(route('login'));
 })->with(['staff.index', 'staff.create', 'pay-types.index']);
 
 test('the owner can add pay types with unpaid and paid breaks', function () {
+    makeLocation();
     $this->post(route('pay-types.store'), payTypeInput(['name' => 'Unpaid']))->assertSessionHasNoErrors();
     $this->post(route('pay-types.store'), payTypeInput(['name' => 'Paid 30', 'paid_break_minutes' => 30]))->assertSessionHasNoErrors();
 
@@ -107,10 +112,11 @@ test('new staff are paid what their pay type says', function () {
     $staff = Staff::sole();
     expect($staff->email)->toBe('priya@example.com')
         ->and($staff->locations)->toHaveCount(1)
-        ->and($staff->payRateOn(today())->hourly_rate_pence)->toBe(1275);
+        ->and($staff->payRateOn(today(), Location::first()->id)->hourly_rate_pence)->toBe(1275);
 });
 
 test('a pay type needs the amounts of its kind, saved in pence and minutes', function () {
+    makeLocation();
     $this->post(route('pay-types.store'), payTypeInput(['kind' => 'salary_overtime']))
         ->assertSessionHasErrors(['yearly_salary', 'contracted_hours', 'overtime_rate'])
         ->assertSessionDoesntHaveErrors('hourly_rate');
@@ -126,6 +132,7 @@ test('a pay type needs the amounts of its kind, saved in pence and minutes', fun
 });
 
 test('wrong hourly rates are refused', function (string $rate) {
+    makeLocation();
     $this->post(route('pay-types.store'), payTypeInput(['hourly_rate' => $rate]))->assertSessionHasErrors('hourly_rate');
 })->with(['missing' => '', 'zero' => '0', 'part of a penny' => '12.755']);
 
@@ -138,19 +145,18 @@ test('wrong staff details are refused', function (string $field, mixed $value) {
     'email already used' => ['email', 'Taken.Name@example.com'],
     'no location' => ['location_ids', []],
     'no start date' => ['start_date', ''],
-    'no pay type' => ['pay_type_id', ''],
     'short PIN' => ['pin', '123'],
     'PIN with letters' => ['pin', '12345a'],
 ]);
 
 test('inactive locations and pay types cannot be given to new staff', function () {
-    $location = makeLocation('Closed');
-    $location->update(['is_active' => false]);
+    [$open, $closed] = [makeLocation(), makeLocation('Closed')];
+    $closed->update(['is_active' => false]);
     $payType = makePayType();
     $payType->update(['is_active' => false]);
 
-    $this->post(route('staff.store'), validStaff(['location_ids' => [$location->id], 'pay_type_id' => makePayType()->id]))->assertSessionHasErrors('location_ids');
-    $this->post(route('staff.store'), validStaff(['location_ids' => [makeLocation()->id], 'pay_type_id' => $payType->id]))->assertSessionHasErrors('pay_type_id');
+    $this->post(route('staff.store'), validStaff(['location_ids' => [$closed->id], 'pay_type_ids' => [$closed->id => makePayType(location: $closed)->id]]))->assertSessionHasErrors('location_ids');
+    $this->post(route('staff.store'), validStaff(['pay_type_ids' => [$open->id => $payType->id]]))->assertSessionHasErrors(["pay_type_ids.{$open->id}" => 'This pay type is not active.']);
 });
 
 test('a new rate is for everyone on the pay type, and earlier shifts keep the old one', function () {
@@ -160,8 +166,8 @@ test('a new rate is for everyone on the pay type, and earlier shifts keep the ol
     $this->put(route('pay-types.update', $payType), payTypeInput(['hourly_rate' => '13.50', 'starts_on' => '2027-01-06']))->assertSessionHasNoErrors();
 
     foreach ($people as $person) {
-        expect($person->fresh()->payRateOn(CarbonImmutable::parse('2027-01-05'))->hourly_rate_pence)->toBe(1275)
-            ->and($person->fresh()->payRateOn(CarbonImmutable::parse('2027-01-06'))->hourly_rate_pence)->toBe(1350);
+        expect($person->fresh()->payRateOn(CarbonImmutable::parse('2027-01-05'), Location::first()->id)->hourly_rate_pence)->toBe(1275)
+            ->and($person->fresh()->payRateOn(CarbonImmutable::parse('2027-01-06'), Location::first()->id)->hourly_rate_pence)->toBe(1350);
     }
 
     $log = ChangeLog::firstWhere('action', 'pay changed');
@@ -213,23 +219,23 @@ test('someone can change pay type on any day', function () {
     $change($salary, '2027-02-10')->assertSessionHasNoErrors();
 
     $staff = $staff->fresh();
-    expect($staff->payRateOn(CarbonImmutable::parse('2027-01-05'))->hourly_rate_pence)->toBe(1275)
-        ->and($staff->payRateOn(CarbonImmutable::parse('2027-01-06'))->hourly_rate_pence)->toBe(1400)
-        ->and($staff->payRateOn(CarbonImmutable::parse('2027-02-09'))->hourly_rate_pence)->toBe(1400)
-        ->and($staff->payRateOn(CarbonImmutable::parse('2027-02-10'))->yearly_salary_pence)->toBe(3200000);
+    expect($staff->payRateOn(CarbonImmutable::parse('2027-01-05'), Location::first()->id)->hourly_rate_pence)->toBe(1275)
+        ->and($staff->payRateOn(CarbonImmutable::parse('2027-01-06'), Location::first()->id)->hourly_rate_pence)->toBe(1400)
+        ->and($staff->payRateOn(CarbonImmutable::parse('2027-02-09'), Location::first()->id)->hourly_rate_pence)->toBe(1400)
+        ->and($staff->payRateOn(CarbonImmutable::parse('2027-02-10'), Location::first()->id)->yearly_salary_pence)->toBe(3200000);
 
     $this->get(route('staff.edit', $staff))->assertInertia(fn (Assert $page) => $page
-        ->has('staff.pay_history', 3)
-        ->where('staff.pay_history.0.rate.yearly_salary_pence', 3200000)
-        ->where('staff.pay_history.2.is_current', true)
-        ->where('staff.pay_history.2.rate.hourly_rate_pence', 1275));
+        ->has('staff.pay.0.history', 3)
+        ->where('staff.pay.0.history.0.rate.yearly_salary_pence', 3200000)
+        ->where('staff.pay.0.history.2.is_current', true)
+        ->where('staff.pay.0.history.2.rate.hourly_rate_pence', 1275));
 });
 
 test('a pay type without amounts cannot be given to anyone', function () {
     $payType = makePayType();
     $payType->payRates()->delete();
 
-    $this->post(route('staff.store'), validStaff(['pay_type_id' => $payType->id]))->assertSessionHasErrors('pay_type_id');
+    $this->post(route('staff.store'), validStaff())->assertSessionHasErrors("pay_type_ids.{$payType->location_id}");
 });
 
 test('using the same start date corrects that line and logs the old value', function () {
@@ -302,18 +308,20 @@ test('moving pay onto pay types keeps everyone’s pay on every day', function (
     $old($casey, $manager, '2026-05-01', ['yearly_salary_pence' => 3000000, 'contracted_weekly_minutes' => 2400, 'overtime_rate_pence' => 1800]);
 
     (require database_path('migrations/2026_12_27_000016_move_pay_amounts_to_pay_types.php'))->up();
+    // Pay history had no location then, and today's code needs one.
+    Schema::table('staff_pay_types', fn (Blueprint $table) => $table->foreignId('location_id')->default($payType->location_id));
 
-    $hourlyOn = fn (Staff $staff, string $day) => $staff->fresh()->payRateOn(CarbonImmutable::parse($day))->hourly_rate_pence;
+    $hourlyOn = fn (Staff $staff, string $day) => $staff->fresh()->payRateOn(CarbonImmutable::parse($day), Location::first()->id)->hourly_rate_pence;
     expect($hourlyOn($sam, '2026-06-01'))->toBe(1250)
         ->and($hourlyOn($priya, '2026-01-01'))->toBe(1250)
         ->and($hourlyOn($casey, '2026-03-09'))->toBe(1250)
         ->and($hourlyOn($casey, '2026-03-10'))->toBe(1300)
-        ->and($casey->fresh()->payRateOn(CarbonImmutable::parse('2026-05-01'))->yearly_salary_pence)->toBe(3000000)
+        ->and($casey->fresh()->payRateOn(CarbonImmutable::parse('2026-05-01'), Location::first()->id)->yearly_salary_pence)->toBe(3000000)
         ->and($casey->payHistory()->count())->toBe(2)
-        ->and($casey->fresh()->payTypeOn(CarbonImmutable::parse('2026-03-10'))->name)->toBe('Hourly (13.00)')
-        ->and($casey->fresh()->payTypeOn(CarbonImmutable::parse('2026-03-10'))->paidBreakMinutesOn(today()))->toBe(20)
+        ->and($casey->fresh()->payTypeOn(CarbonImmutable::parse('2026-03-10'), Location::first()->id)->name)->toBe('Hourly (13.00)')
+        ->and($casey->fresh()->payTypeOn(CarbonImmutable::parse('2026-03-10'), Location::first()->id)->paidBreakMinutesOn(today()))->toBe(20)
         ->and($payType->fresh()->name)->toBe('Hourly (12.50)')
-        ->and($sam->fresh()->payTypeOn(today())->id)->toBe($payType->id)
+        ->and($sam->fresh()->payTypeOn(today(), Location::first()->id)->id)->toBe($payType->id)
         ->and($manager->fresh()->name)->toBe($manager->name);
 });
 
@@ -342,4 +350,121 @@ test('deactivating someone keeps their record', function () {
     $this->patch(route('staff.status', $staff), ['is_active' => '1']);
     expect($staff->refresh()->is_active)->toBeTrue()
         ->and($staff->left_on)->toBeNull();
+});
+
+test('each location has its own pay types, even with the same name', function () {
+    makeLocation();
+    $station = makeLocation('Station Road');
+    $payType = makePayType(location: $station);
+
+    $this->put(route('pay-types.update', $payType), payTypeInput())->assertNotFound();
+    $this->patch(route('pay-types.status', $payType), ['is_active' => '0'])->assertNotFound();
+    $this->post(route('pay-types.store'), payTypeInput(['name' => $payType->name]))->assertSessionHasNoErrors();
+    $this->post(route('pay-types.store'), payTypeInput(['name' => $payType->name]))->assertSessionHasErrors('name');
+
+    expect($payType->fresh()->name)->toBe($payType->name)->and(PayType::where('name', $payType->name)->count())->toBe(2);
+    $this->get(route('pay-types.index'))->assertInertia(fn (Assert $page) => $page->has('payTypes', 1)->has('elsewhere', 0));
+});
+
+test('a pay type can be copied from another location with today’s amounts, and is separate afterwards', function () {
+    $high = makeLocation();
+    $station = makeLocation('Station Road');
+    $original = makePayType(paidBreakMinutes: 20, location: $station);
+    makeStaff(payType: $original);
+    $original->payRates()->create(['starts_on' => '2026-06-01', 'hourly_rate_pence' => 1400]);
+    $original->payRates()->create(['starts_on' => '2027-02-01', 'hourly_rate_pence' => 1500]);
+
+    $this->get(route('pay-types.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('elsewhere.0.id', $original->id)->where('elsewhere.0.location', 'Station Road')->where('elsewhere.0.rate.hourly_rate_pence', 1400));
+    $this->post(route('pay-types.copy'), ['pay_type_id' => $original->id])->assertSessionHasNoErrors()->assertRedirect(route('pay-types.index'));
+
+    $copy = $high->payTypes()->sole();
+    expect($copy->only(['name', 'kind']))->toBe($original->only(['name', 'kind']))
+        ->and($copy->payRates()->sole()->hourly_rate_pence)->toBe(1400)
+        ->and($copy->paidBreakMinutesOn(today()))->toBe(20);
+
+    $this->put(route('pay-types.update', $copy), payTypeInput(['hourly_rate' => '16', 'paid_break_minutes' => 0]))->assertSessionHasNoErrors();
+    expect($original->fresh()->rateOn(today())->hourly_rate_pence)->toBe(1400)->and($original->fresh()->paidBreakMinutesOn(today()))->toBe(20);
+});
+
+test('a pay type is not copied when its name is taken or it has no amounts', function () {
+    $high = makeLocation();
+    $station = makeLocation('Station Road');
+    $taken = makePayType(location: $station);
+    makePayType()->update(['name' => $taken->name]);
+    $empty = makePayType(location: $station);
+    $empty->payRates()->delete();
+
+    $this->post(route('pay-types.copy'), ['pay_type_id' => $taken->id])->assertSessionHasErrors(['pay_type_id' => 'This location already has a pay type with this name.']);
+    $this->post(route('pay-types.copy'), ['pay_type_id' => $empty->id])->assertSessionHasErrors(['pay_type_id' => 'This pay type has no amounts to copy.']);
+    expect($high->payTypes()->count())->toBe(1);
+});
+
+test('new staff need a pay type for each of their locations', function () {
+    [$high, $station] = [makeLocation(), makeLocation('Station Road')];
+    [$here, $there] = [makePayType(), makePayType(location: $station)];
+    $add = fn (array $payTypeIds) => $this->post(route('staff.store'), validStaff(['location_ids' => [$high->id, $station->id], 'pay_type_ids' => $payTypeIds]));
+
+    $add([$high->id => $here->id])->assertSessionHasErrors(["pay_type_ids.{$station->id}" => 'Choose a pay type for this location.']);
+    $add([$high->id => $here->id, $station->id => $here->id])->assertSessionHasErrors(["pay_type_ids.{$station->id}" => 'This pay type is for another location.']);
+    expect(Staff::count())->toBe(0);
+
+    $add([$high->id => $here->id, $station->id => $there->id])->assertSessionHasNoErrors();
+    $staff = Staff::sole();
+    expect($staff->locations->modelKeys())->toBe([$high->id, $station->id])
+        ->and($staff->payTypeOn(today(), $high->id)->id)->toBe($here->id)
+        ->and($staff->payTypeOn(today(), $station->id)->id)->toBe($there->id);
+});
+
+test('changing pay at one location leaves the other alone', function () {
+    [$high, $station] = [makeLocation(), makeLocation('Station Road')];
+    [$here, $there] = [makePayType(), makePayType(location: $station)];
+    $staff = makeStaff(payType: [$here, $there]);
+    $better = makePayType(location: $station);
+
+    $this->post(route('staff.pay', $staff), ['pay_type_id' => $better->id, 'starts_on' => '2027-01-06'])->assertSessionHasNoErrors();
+
+    $later = CarbonImmutable::parse('2027-01-06');
+    expect($staff->fresh()->payTypeOn($later, $high->id)->id)->toBe($here->id)
+        ->and($staff->fresh()->payTypeOn($later, $station->id)->id)->toBe($better->id);
+    $this->get(route('staff.edit', $staff))->assertInertia(fn (Assert $page) => $page
+        ->has('staff.pay', 2)
+        ->where('staff.pay.0.location', 'High Street')->has('staff.pay.0.history', 1)
+        ->where('staff.pay.1.location', 'Station Road')->has('staff.pay.1.history', 2));
+
+    $elsewhere = makePayType(location: makeLocation('Third'));
+    $this->post(route('staff.pay', $staff), ['pay_type_id' => $elsewhere->id, 'starts_on' => '2027-01-06'])->assertSessionHasErrors('pay_type_id');
+});
+
+test('being taken off a location stops the pay there from tomorrow', function () {
+    [$high, $station] = [makeLocation(), makeLocation('Station Road')];
+    $staff = makeStaff(payType: [makePayType(), makePayType(location: $station)]);
+    $this->post(route('staff.pay', $staff), ['pay_type_id' => makePayType(location: $station)->id, 'starts_on' => '2027-02-01']);
+    $workAt = fn (Location ...$locations) => $this->put(route('staff.update', $staff), validStaff(['start_date' => '2026-01-01', 'location_ids' => array_column($locations, 'id')]))->assertSessionHasNoErrors();
+    $isPaidOn = fn (string $day) => $staff->fresh()->payTypeOn(CarbonImmutable::parse($day), $station->id) !== null;
+
+    $workAt($high);
+    expect($isPaidOn('2026-12-28'))->toBeTrue()->and($isPaidOn('2026-12-29'))->toBeFalse()->and($isPaidOn('2027-02-01'))->toBeFalse()
+        ->and($staff->fresh()->payTypeOn(CarbonImmutable::parse('2027-01-01'), $high->id))->not->toBeNull();
+
+    // Put back the same day, so it was a mistake.
+    $workAt($high, $station);
+    expect($isPaidOn('2026-12-29'))->toBeTrue();
+
+    $workAt($high);
+    $this->travelTo('2027-01-10 09:00');
+    $workAt($high, $station);
+    expect($isPaidOn('2027-01-10'))->toBeFalse();
+    $this->get(route('staff.edit', $staff))->assertInertia(fn (Assert $page) => $page
+        ->where('staff.pay.1.works_here', true)->where('staff.pay.1.pay_type_id', null));
+});
+
+test('correcting the start date moves the pay that began on it', function () {
+    $staff = makeStaff(startDate: '2026-12-10');
+    $this->put(route('staff.update', $staff), validStaff(['start_date' => '2026-12-01']))->assertSessionHasNoErrors();
+    expect($staff->payHistory()->sole()->starts_on->toDateString())->toBe('2026-12-01');
+
+    $this->post(route('staff.pay', $staff), ['pay_type_id' => makePayType()->id, 'starts_on' => '2026-12-20'])->assertSessionHasNoErrors();
+    $this->put(route('staff.update', $staff), validStaff(['start_date' => '2026-12-05']))->assertSessionHasNoErrors();
+    expect($staff->payHistory()->get()->map->starts_on->map->toDateString()->all())->toBe(['2026-12-05', '2026-12-20']);
 });

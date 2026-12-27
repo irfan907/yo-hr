@@ -3,8 +3,6 @@
 use App\Enums\PayKind;
 use App\Models\AttendanceRecord;
 use App\Models\ChangeLog;
-use App\Models\PayType;
-use App\Models\Staff;
 use App\Models\User;
 use App\Modules\Pay\PayService;
 use App\Modules\Staff\StaffService;
@@ -14,41 +12,6 @@ beforeEach(function () {
     $this->travelTo('2027-06-01 12:00');
     makeLocation();
 });
-
-/** @param list<array{string, string}> $breaks */
-function approvedRecord(Staff $staff, string $planned, string $plannedEnd, string $in, string $out, array $breaks = [], ?bool $countsEarly = null): AttendanceRecord
-{
-    return makeRecord(makeShift($staff, $planned, $plannedEnd), $in, $out, $breaks, ['approved_at' => now(), 'counts_early_start' => $countsEarly]);
-}
-
-function totalsFor(string $date, bool $isMonth = true): array
-{
-    $day = CarbonImmutable::parse($date);
-
-    return $isMonth
-        ? app(PayService::class)->totals($day->startOfMonth(), $day->endOfMonth()->startOfDay(), true)
-        : app(PayService::class)->totals($day->startOfWeek(), $day->startOfWeek()->addDays(6), false);
-}
-
-function hourly(int $pence, int $paidBreakMinutes = 0): PayType
-{
-    return makePayType(paidBreakMinutes: $paidBreakMinutes, amounts: ['hourly_rate_pence' => $pence]);
-}
-
-function manager(): PayType
-{
-    return makePayType(PayKind::SalaryOvertime);
-}
-
-/** A Monday to Saturday week of 46 hours. */
-function workWeek(Staff $staff, string $monday, int $saturdayHours = 6): void
-{
-    foreach (range(0, 5) as $offset) {
-        $day = CarbonImmutable::parse($monday)->addDays($offset)->toDateString();
-        $end = $offset === 5 ? sprintf('%02d:00', 9 + $saturdayHours) : '17:00';
-        approvedRecord($staff, "{$day} 09:00", "{$day} {$end}", "{$day} 09:00", "{$day} {$end}");
-    }
-}
 
 test('worked examples for hourly pay', function (int $rate, int $paidBreak, array $record, ?bool $countsEarly, int $counted, int $pay) {
     [$planned, $plannedEnd, $in, $out, $break] = $record;
@@ -76,7 +39,7 @@ test('worked example for manager salary and overtime', function () {
         ->and(collect($totals['overtime'])->firstWhere('starts_on', '2027-05-03')['worked_minutes'])->toBe(360)
         ->and($totals['warnings'][0]['message'])->toContain('overtime not approved');
 
-    app(PayService::class)->approveOvertime($morgan, CarbonImmutable::parse('2027-05-03'), 360);
+    app(PayService::class)->approveOvertime($morgan->locations->first(), $morgan, CarbonImmutable::parse('2027-05-03'), 360);
     $totals = totalsFor('2027-05-09');
     expect($totals['rows'][0]['overtime_pay_pence'])->toBe(10800)->and($totals['total_pence'])->toBe(277467)->and($totals['warnings'])->toBe([]);
 });
@@ -107,7 +70,7 @@ test('overtime can be approved in part once every record in the week is approved
     // Reopening a record means the overtime must be approved again.
     auth()->shouldUse('web');
     $this->put(route('records.reopen', $record), ['reason' => 'Wrong time']);
-    expect(app(PayService::class)->weekOvertime($morgan, CarbonImmutable::parse('2027-05-03'))['approved_minutes'])->toBeNull()
+    expect(app(PayService::class)->weekOvertime($morgan->locations->first(), $morgan, CarbonImmutable::parse('2027-05-03'))['approved_minutes'])->toBeNull()
         ->and(ChangeLog::query()->where('action', 'overtime approval cleared')->count())->toBe(1);
 });
 
@@ -116,7 +79,7 @@ test('overtime cannot be approved before the week has finished', function () {
     $morgan = makeStaff('Morgan Miles', manager());
     workWeek($morgan, '2027-05-03');
 
-    expect(app(PayService::class)->weekOvertime($morgan, CarbonImmutable::parse('2027-05-03'))['can_approve'])->toBeFalse();
+    expect(app(PayService::class)->weekOvertime($morgan->locations->first(), $morgan, CarbonImmutable::parse('2027-05-03'))['can_approve'])->toBeFalse();
 });
 
 test('working fewer hours shows a shortfall and does not reduce salary', function () {
@@ -130,7 +93,7 @@ test('a week’s overtime belongs to the month with its Sunday', function () {
     $morgan = makeStaff('Morgan Miles', manager());
     // Monday 26 April to Sunday 2 May.
     workWeek($morgan, '2027-04-26');
-    app(PayService::class)->approveOvertime($morgan, CarbonImmutable::parse('2027-04-26'), 360);
+    app(PayService::class)->approveOvertime($morgan->locations->first(), $morgan, CarbonImmutable::parse('2027-04-26'), 360);
 
     expect(totalsFor('2027-04-01')['rows'][0]['overtime_minutes'])->toBe(0)->and(totalsFor('2027-05-01')['rows'][0]['overtime_minutes'])->toBe(360);
 });
@@ -186,11 +149,11 @@ test('a pay type change partway through a week asks the owner to enter the overt
     app(StaffService::class)->changePayType($morgan, manager(), CarbonImmutable::parse('2027-04-01'));
     workWeek($morgan, '2027-03-29');
 
-    $week = app(PayService::class)->weekOvertime($morgan, CarbonImmutable::parse('2027-03-29'));
+    $week = app(PayService::class)->weekOvertime($morgan->locations->first(), $morgan, CarbonImmutable::parse('2027-03-29'));
     expect($week['needs_entry'])->toBeTrue()->and($week['worked_minutes'])->toBeNull();
     expect(array_column(totalsFor('2027-04-01')['warnings'], 'message'))->toContain('Week of Mon 29 Mar: the pay type changed, so enter any overtime');
 
-    app(PayService::class)->approveOvertime($morgan, CarbonImmutable::parse('2027-03-29'), 60);
+    app(PayService::class)->approveOvertime($morgan->locations->first(), $morgan, CarbonImmutable::parse('2027-03-29'), 60);
     expect(totalsFor('2027-04-01')['rows'][0]['overtime_pay_pence'])->toBe(1800);
 });
 
@@ -233,13 +196,13 @@ test('changing pay type and back within a week still asks for the overtime', fun
     app(StaffService::class)->changePayType($morgan, hourly(1500), CarbonImmutable::parse('2027-05-04'));
     app(StaffService::class)->changePayType($morgan->fresh(), $manager, CarbonImmutable::parse('2027-05-06'));
 
-    expect(app(PayService::class)->weekOvertime($morgan->fresh(), CarbonImmutable::parse('2027-05-03'))['needs_entry'])->toBeTrue();
+    expect(app(PayService::class)->weekOvertime($morgan->locations->first(), $morgan->fresh(), CarbonImmutable::parse('2027-05-03'))['needs_entry'])->toBeTrue();
 });
 
 test('a weekly total leaves out monthly salary', function () {
     $morgan = makeStaff('Morgan Miles', manager());
     workWeek($morgan, '2027-05-03');
-    app(PayService::class)->approveOvertime($morgan, CarbonImmutable::parse('2027-05-03'), 360);
+    app(PayService::class)->approveOvertime($morgan->locations->first(), $morgan, CarbonImmutable::parse('2027-05-03'), 360);
 
     expect(totalsFor('2027-05-03', isMonth: false)['rows'][0])->toMatchArray(['salary_pence' => null, 'counted_minutes' => 2760, 'total_pence' => 10800]);
 });
@@ -248,34 +211,6 @@ test('only the owner can open pay', function () {
     $this->get(route('pay.index'))->assertRedirect(route('login'));
     $this->actingAs(User::factory()->create())->get(route('pay.index', ['period' => 'week', 'date' => '2027-05-04']))->assertOk();
 });
-
-/** @return array<string, list<list<string>>> cell text by sheet name */
-function readSpreadsheet(string $contents): array
-{
-    $path = tempnam(sys_get_temp_dir(), 'test');
-    file_put_contents($path, $contents);
-    $zip = new ZipArchive;
-    $zip->open($path);
-    $sheets = [];
-
-    foreach (simplexml_load_string($zip->getFromName('xl/workbook.xml'))->sheets->sheet as $sheet) {
-        $xml = simplexml_load_string($zip->getFromName("xl/worksheets/sheet{$sheet['sheetId']}.xml"));
-
-        foreach ($xml->sheetData->row as $row) {
-            $cells = [];
-
-            foreach ($row->c as $cell) {
-                $cells[preg_replace('/\d/', '', (string) $cell['r'])] = isset($cell->is) ? (string) $cell->is->t : (string) $cell->v;
-            }
-
-            $sheets[(string) $sheet['name']][] = $cells;
-        }
-    }
-
-    unlink($path);
-
-    return $sheets;
-}
 
 test('the export matches the totals and lists what was left out', function () {
     $this->actingAs(User::factory()->create());
@@ -287,7 +222,7 @@ test('the export matches the totals and lists what was left out', function () {
     makeRecord(makeShift($sam, '2027-05-05 09:00', '2027-05-05 17:00'), '2027-05-05 09:00', '2027-05-05 17:00');
     $morgan = makeStaff('Morgan Miles', manager());
 
-    $response = $this->get(route('pay.export', ['period' => 'month', 'date' => '2027-05-01']))->assertOk()->assertDownload('hours-and-pay-2027-05.xlsx');
+    $response = $this->get(route('pay.export', ['period' => 'month', 'date' => '2027-05-01']))->assertOk()->assertDownload('high-street-hours-and-pay-2027-05.xlsx');
     $sheets = readSpreadsheet($response->streamedContent());
 
     expect(array_keys($sheets))->toBe(['Totals', 'Records', 'Left out'])
