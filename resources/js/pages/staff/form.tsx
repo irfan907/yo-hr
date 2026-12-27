@@ -32,6 +32,7 @@ import {
     formatShortDay,
     formatTime,
 } from '@/lib/format';
+import { index as locationsIndex } from '@/routes/locations';
 import { index } from '@/routes/staff';
 import { index as payTypesIndex } from '@/routes/pay-types';
 
@@ -493,7 +494,7 @@ export default function StaffForm({
                 <div className="flex gap-2">
                     {locations.length === 0 && (
                         <Button asChild>
-                            <Link href="/locations">Add a location</Link>
+                            <Link href={locationsIndex()}>Add a location</Link>
                         </Button>
                     )}
                     {payTypes.length === 0 && (

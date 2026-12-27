@@ -15,8 +15,11 @@ use App\Modules\Staff\StaffPagesController;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Route;
 
+// The admin panel is everything under /admin, with its login pages set in config/fortify.php.
+Route::redirect('/', '/admin');
+
 // Business
-Route::middleware('auth')->group(function () {
+Route::middleware('auth')->prefix('admin')->group(function () {
     Route::get('settings/business', [BusinessSettingsController::class, 'edit'])->name('business-settings.edit');
     Route::put('settings/business', [BusinessSettingsController::class, 'update'])->name('business-settings.update');
 
@@ -34,7 +37,7 @@ Route::middleware('auth')->group(function () {
 });
 
 // Staff
-Route::middleware('auth')->group(function () {
+Route::middleware('auth')->prefix('admin')->group(function () {
     Route::get('staff', [StaffController::class, 'index'])->name('staff.index');
     Route::get('staff/create', [StaffController::class, 'create'])->name('staff.create');
     Route::post('staff', [StaffController::class, 'store'])->name('staff.store');
@@ -53,7 +56,7 @@ Route::middleware('auth')->group(function () {
 });
 
 // Rota
-Route::middleware('auth')->group(function () {
+Route::middleware('auth')->prefix('admin')->group(function () {
     Route::get('rota', [RotaController::class, 'index'])->name('rota.index');
     Route::post('rota/copy', [RotaController::class, 'copyLastWeek'])->name('rota.copy');
     Route::post('rota/publish', [RotaController::class, 'publish'])->name('rota.publish');
@@ -64,7 +67,7 @@ Route::middleware('auth')->group(function () {
 });
 
 // Pay
-Route::middleware('auth')->group(function () {
+Route::middleware('auth')->prefix('admin')->group(function () {
     Route::get('attendance/pay', [PayController::class, 'index'])->name('pay.index');
     Route::get('attendance/pay/export', [PayController::class, 'export'])->name('pay.export');
     Route::post('attendance/pay/finalise', [PayController::class, 'finalise'])->name('pay.finalise');
@@ -73,7 +76,7 @@ Route::middleware('auth')->group(function () {
 });
 
 // Attendance
-Route::middleware('auth')->group(function () {
+Route::middleware('auth')->prefix('admin')->group(function () {
     Route::get('/', [AttendanceController::class, 'today'])->name('home');
     Route::get('attendance', [AttendanceController::class, 'index'])->name('attendance.index');
     Route::put('attendance/approve', [RecordsController::class, 'approveMany'])->name('records.approve-many');

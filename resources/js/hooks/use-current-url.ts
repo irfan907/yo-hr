@@ -1,6 +1,7 @@
 import type { InertiaLinkProps } from '@inertiajs/react';
 import { usePage } from '@inertiajs/react';
 import { toUrl } from '@/lib/utils';
+import { home } from '@/routes';
 
 export type IsCurrentUrlFn = (
     urlToCheck: NonNullable<InertiaLinkProps['href']>,
@@ -44,8 +45,8 @@ export function useCurrentUrl(): UseCurrentUrlReturn {
         const urlString = toUrl(urlToCheck);
 
         const comparePath = (path: string): boolean =>
-            // Every address starts with "/", so Today must match exactly.
-            startsWith && path !== '/'
+            // Every admin address starts with "/admin", so Today must match exactly.
+            startsWith && path !== home.url()
                 ? urlToCompare.startsWith(path)
                 : path === urlToCompare;
 
