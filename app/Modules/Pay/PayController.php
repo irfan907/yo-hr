@@ -38,7 +38,8 @@ class PayController extends Controller
                 'previous' => ($isMonth ? $from->subMonth() : $from->subWeek())->toDateString(),
                 'next' => ($isMonth ? $from->addMonth() : $from->addWeek())->toDateString(),
             ],
-            // Once finalised, what was paid never changes.
+            'currency' => $location->currency->value,
+            // Once finalised, what was paid never changes, nor its currency.
             ...($finalised->totals ?? $this->payService->totals($location, $from, $to, $isMonth)),
             'has_ended' => $to->lt(today()),
             'finalised_on' => $finalised?->finalised_at->toDateString(),
@@ -106,7 +107,7 @@ class PayController extends Controller
         [$from, $to, $isMonth] = $this->period($request);
         $totals = $this->payService->findFinalised($location, $from, $to)->totals ?? $this->payService->totals($location, $from, $to, $isMonth);
         $sheets = [
-            'Totals' => $this->totalsSheet($location, $totals['rows'], $totals['total_pence'], $isMonth),
+            'Totals' => $this->totalsSheet($totals['currency'] ?? $location->currency->value, $totals['rows'], $totals['total_pence'], $isMonth),
             'Records' => $this->recordsSheet($location, $from, $to, $attendanceService),
         ];
 
@@ -127,9 +128,8 @@ class PayController extends Controller
      * @param  list<array{staff_id: int, staff: string, pay_type: string, kind: string, counted_minutes: int, overtime_minutes: int, hourly_rate_pence: int|null, yearly_salary_pence: int|null, overtime_rate_pence: int|null, salary_pence: int|null, overtime_pay_pence: int, total_pence: int}>  $rows
      * @return list<list<string|int|float|null>>
      */
-    private function totalsSheet(Location $location, array $rows, int $totalPence, bool $isMonth): array
+    private function totalsSheet(string $currency, array $rows, int $totalPence, bool $isMonth): array
     {
-        $currency = $location->currency->value;
         $money = fn (?int $pence) => $pence === null ? null : $pence / 100 + 0.0;
         $headings = ['Name', 'Pay type', 'Counted hours', 'Approved overtime hours', "Hourly rate ({$currency})", "Yearly salary ({$currency})", "Overtime rate ({$currency})", "Overtime pay ({$currency})", "Monthly salary ({$currency})", "Total ({$currency})"];
         $lines = array_map(fn (array $row) => [

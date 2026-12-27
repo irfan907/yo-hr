@@ -17,7 +17,7 @@ The owner and managers set up pay types and staff records, assign people to loca
 
 - Someone new needs a pay type for each of their locations. If a location is added later, its pay type is chosen on their page, and Hours and pay lists their work there as left out until then.
 - Taking someone off a location ends their pay there after today, with a line that has no pay type. Planned pay changes there are removed. Putting them back the same day keeps their pay, but planned changes must be added again.
-- Correcting a start date also moves the pay lines that began on it.
+- Correcting a start date also moves the pay lines that began on it, unless that changes a finalised payroll.
 - Pay can't change from a day inside or before a finalised payroll.
 - A pay type can be copied from another location, with today's amounts. After that the two are separate. Names are unique within a location.
 - Hourly rates start on any day, contracted hours and overtime rates on a Monday, salary on the 1st of a month.

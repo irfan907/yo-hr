@@ -86,6 +86,8 @@ type Props = {
         record_id: number | null;
     }[];
     total_pence: number;
+    /** The one it was paid in, once finalised. */
+    currency: string;
     has_ended: boolean;
     finalised_on: string | null;
 };
@@ -345,22 +347,38 @@ export default function Pay({
     part_months: partMonths,
     warnings,
     total_pence: total,
+    currency,
     has_ended: hasEnded,
     finalised_on: finalisedOn,
 }: Props) {
     const location = useCurrentLocation();
     const { auth } = usePage().props;
-    const money = (pence: number) => formatMoney(pence, location.currency);
+    const money = (pence: number) => formatMoney(pence, currency);
     const isMonth = period.type === 'month';
     const [isExporting, setIsExporting] = useState(false);
     const [isFinalising, setIsFinalising] = useState(false);
     const [isUndoing, setIsUndoing] = useState(false);
+    const [isSending, setIsSending] = useState(false);
     const [finaliseError, setFinaliseError] = useState<string>();
     const exportUrl = exportPay(location.id, {
         query: { period: period.type, date: period.from },
     }).url;
     const urlFor = (type: string, date: string) =>
         index(location.id, { query: { period: type, date } }).url;
+
+    const finalise = () => {
+        setIsSending(true);
+        router.post(
+            PayController.finalise(location.id).url,
+            { period: period.type, date: period.from },
+            {
+                preserveScroll: true,
+                onSuccess: () => setIsFinalising(false),
+                onError: (errors) => setFinaliseError(errors.finalise),
+                onFinish: () => setIsSending(false),
+            },
+        );
+    };
 
     const sum = (column: 'counted_minutes' | 'overtime_pay_pence') =>
         rows.reduce((result, row) => result + row[column], 0);
@@ -647,7 +665,10 @@ export default function Pay({
                             <Button
                                 variant="outline"
                                 disabled={!hasEnded || warnings.length > 0}
-                                onClick={() => setIsFinalising(true)}
+                                onClick={() => {
+                                    setFinaliseError(undefined);
+                                    setIsFinalising(true);
+                                }}
                             >
                                 Finalise payroll
                             </Button>
@@ -710,23 +731,7 @@ export default function Pay({
                         >
                             Go back
                         </Button>
-                        <Button
-                            onClick={() =>
-                                router.post(
-                                    PayController.finalise(location.id).url,
-                                    {
-                                        period: period.type,
-                                        date: period.from,
-                                    },
-                                    {
-                                        preserveScroll: true,
-                                        onSuccess: () => setIsFinalising(false),
-                                        onError: (errors) =>
-                                            setFinaliseError(errors.finalise),
-                                    },
-                                )
-                            }
-                        >
+                        <Button disabled={isSending} onClick={finalise}>
                             Finalise and delete photos
                         </Button>
                     </DialogFooter>

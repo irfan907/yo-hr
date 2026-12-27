@@ -130,8 +130,8 @@ test('finalised totals and exports stay as they were paid', function () {
     $morgan = makeStaff('Morgan Miles', manager());
     finaliseMay()->assertSessionHasNoErrors();
     $paid = 9600 + 266667;
-    // This would make May a part month, with no salary until an amount is entered.
-    $this->put(route('staff.update', $morgan), ['name' => 'Morgan Miles', 'email' => $morgan->email, 'start_date' => '2027-05-20', 'location_ids' => [$this->high->id]])->assertSessionHasNoErrors();
+    // This makes May a part month, with no salary until an amount is entered. The staff page refuses it.
+    $morgan->update(['start_date' => '2027-05-20']);
     expect(totalsFor('2027-05-01')['total_pence'])->toBe(9600);
 
     $this->get(route('pay.index', ['date' => '2027-05-01']))->assertInertia(fn ($page) => $page->where('total_pence', $paid)->has('warnings', 0)->where('finalised_on', '2027-06-02'));
@@ -197,4 +197,67 @@ test('finalising deletes photos of that location only', function () {
     finaliseMay()->assertSessionHasNoErrors();
     expect(AttendancePhoto::query()->sole()->attendance_record_id)->toBe($there->id)
         ->and(Storage::disk('local')->allFiles())->toBe(["photos/{$there->id}.jpg"]);
+});
+
+test('a part-month salary can be entered when only a week of that month is finalised', function () {
+    $morgan = makeStaff('Morgan Miles', manager(), startDate: '2027-05-10');
+    $this->post(route('pay.finalise'), ['period' => 'week', 'date' => '2027-05-03'])->assertSessionHasNoErrors();
+    $enter = fn (string $amount) => $this->put(route('pay.part-month', $morgan), ['month' => '2027-05-01', 'amount' => $amount]);
+
+    $enter('1500')->assertSessionHasNoErrors();
+    finaliseMay()->assertSessionHasNoErrors();
+    $enter('1600')->assertSessionHasErrors(['amount' => LOCKED]);
+    expect(totalsFor('2027-05-01')['part_months'][0]['amount_pence'])->toBe(150000);
+});
+
+test('a start date can’t change what a finalised payroll paid', function (string $from, string $to, bool $isAllowed) {
+    $morgan = makeStaff('Morgan Miles', manager(), startDate: $from);
+
+    if ($morgan->start_date->isSameMonth('2027-05-01') && $morgan->start_date->day !== 1) {
+        $this->put(route('pay.part-month', $morgan), ['month' => '2027-05-01', 'amount' => '1500'])->assertSessionHasNoErrors();
+    }
+
+    finaliseMay()->assertSessionHasNoErrors();
+    $response = $this->put(route('staff.update', $morgan), ['name' => 'Morgan M', 'email' => $morgan->email, 'start_date' => $to, 'location_ids' => [$this->high->id]]);
+
+    $isAllowed ? $response->assertSessionHasNoErrors() : $response->assertSessionHasErrors(['start_date' => LOCKED]);
+    $expected = $isAllowed ? $to : $from;
+    expect($morgan->refresh()->start_date->toDateString())->toBe($expected)
+        ->and($morgan->payHistory()->sole()->starts_on->toDateString())->toBe($expected);
+})->with([
+    'within it' => ['2027-05-10', '2027-05-20', false],
+    'out of it' => ['2027-05-10', '2027-06-01', false],
+    'into it' => ['2027-06-01', '2027-05-20', false],
+    'across it' => ['2027-04-01', '2027-06-01', false],
+    'after it' => ['2027-06-01', '2027-06-02', true],
+    'before it' => ['2027-03-01', '2027-04-01', true],
+]);
+
+test('a start date that passes a later first day at another location is checked there too', function () {
+    $morgan = makeStaff('Morgan Miles', manager(), startDate: '2027-04-01');
+    $morgan->locations()->attach($this->station);
+    $this->post(route('staff.pay', $morgan), ['pay_type_id' => manager($this->station)->id, 'starts_on' => '2027-05-10'])->assertSessionHasNoErrors();
+    $this->put(route('pay.part-month', [$this->station, $morgan]), ['month' => '2027-05-01', 'amount' => '1500'])->assertSessionHasNoErrors();
+    finaliseMay($this->station)->assertSessionHasNoErrors();
+    $startOn = fn (string $day) => $this->put(route('staff.update', $morgan), ['name' => 'Morgan Miles', 'email' => $morgan->email, 'start_date' => $day, 'location_ids' => [$this->high->id, $this->station->id]]);
+
+    $startOn('2027-05-20')->assertSessionHasErrors(['start_date' => LOCKED]);
+    // Still before their first day there, so nothing there changes.
+    $startOn('2027-05-05')->assertSessionHasNoErrors();
+});
+
+test('a finalised payroll keeps the currency it was paid in', function () {
+    finaliseMay()->assertSessionHasNoErrors();
+    $this->high->update(['currency' => 'EUR']);
+
+    $currencyIn = fn (string $month) => [
+        $this->get(route('pay.index', ['date' => $month]))->viewData('page')['props']['currency'],
+        end(readSpreadsheet($this->get(route('pay.export', ['date' => $month]))->streamedContent())['Totals'][0]),
+    ];
+    expect($currencyIn('2027-05-01'))->toBe(['GBP', 'Total (GBP)'])->and($currencyIn('2027-06-01'))->toBe(['EUR', 'Total (EUR)']);
+
+    // One from before the currency was kept has only the location's.
+    $payroll = FinalisedPayroll::query()->sole();
+    $payroll->update(['totals' => array_diff_key($payroll->totals, ['currency' => true])]);
+    expect($currencyIn('2027-05-01'))->toBe(['EUR', 'Total (EUR)']);
 });
