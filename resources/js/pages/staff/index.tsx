@@ -1,6 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 import Heading from '@/components/heading';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,6 +12,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { useInitials } from '@/hooks/use-initials';
 import { create, edit, index } from '@/routes/staff';
 
 type Filters = { search: string; location: string; status: string };
@@ -36,6 +38,7 @@ export default function StaffIndex({
     filters,
     hasStaff,
 }: Props) {
+    const getInitials = useInitials();
     const [search, setSearch] = useState(filters.search);
 
     const applyFilters = (changes: Partial<Filters>) => {
@@ -50,7 +53,7 @@ export default function StaffIndex({
         <>
             <Head title="Staff" />
 
-            <div className="max-w-4xl px-4 py-6">
+            <div className="px-4 py-6">
                 <div className="flex items-start justify-between gap-4">
                     <Heading
                         title="Staff"
@@ -62,7 +65,7 @@ export default function StaffIndex({
                 </div>
 
                 {!hasStaff ? (
-                    <p className="rounded-lg border border-dashed p-10 text-center font-medium">
+                    <p className="rounded-xl border border-dashed p-10 text-center font-medium">
                         Add your first staff member
                     </p>
                 ) : (
@@ -130,40 +133,49 @@ export default function StaffIndex({
                         </div>
 
                         {staff.length === 0 ? (
-                            <p className="rounded-lg border border-dashed p-10 text-center text-muted-foreground">
+                            <p className="rounded-xl border border-dashed p-10 text-center text-muted-foreground">
                                 No staff match these filters
                             </p>
                         ) : (
-                            <ul className="divide-y rounded-lg border">
+                            <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                                 {staff.map((person) => (
                                     <li key={person.id}>
                                         <Link
                                             href={edit(person.id)}
-                                            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 p-4 hover:bg-muted/50"
+                                            className="flex h-full flex-col gap-4 rounded-xl border bg-card p-4 text-sm transition-colors hover:bg-muted/50"
                                         >
-                                            <span className="space-y-1">
-                                                <span className="flex items-center gap-2 font-medium">
-                                                    {person.name}
-                                                    {!person.is_active && (
-                                                        <Badge variant="secondary">
-                                                            Inactive
-                                                        </Badge>
+                                            <span className="flex items-center gap-3">
+                                                <Avatar className="size-10">
+                                                    <AvatarFallback>
+                                                        {getInitials(
+                                                            person.name,
+                                                        )}
+                                                    </AvatarFallback>
+                                                </Avatar>
+                                                <span className="min-w-0 flex-1">
+                                                    <span className="block truncate text-base font-medium">
+                                                        {person.name}
+                                                    </span>
+                                                    {person.job_role && (
+                                                        <span className="block truncate text-muted-foreground">
+                                                            {person.job_role}
+                                                        </span>
                                                     )}
                                                 </span>
-                                                <span className="block text-sm text-muted-foreground">
-                                                    {[
-                                                        person.job_role,
-                                                        person.locations.join(
-                                                            ', ',
-                                                        ),
-                                                    ]
-                                                        .filter(Boolean)
-                                                        .join(' · ')}
-                                                </span>
+                                                {!person.is_active && (
+                                                    <Badge variant="secondary">
+                                                        Inactive
+                                                    </Badge>
+                                                )}
                                             </span>
-                                            <span className="text-sm text-muted-foreground">
-                                                {person.pay_type} ·{' '}
-                                                {person.invite_status}
+                                            <span>
+                                                {person.locations.join(', ')}
+                                            </span>
+                                            <span className="mt-auto flex justify-between gap-4 text-muted-foreground">
+                                                <span>{person.pay_type}</span>
+                                                <span>
+                                                    {person.invite_status}
+                                                </span>
                                             </span>
                                         </Link>
                                     </li>

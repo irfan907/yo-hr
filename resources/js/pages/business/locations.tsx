@@ -306,7 +306,7 @@ export default function Locations({ locations }: { locations: Location[] }) {
         <>
             <Head title="Locations" />
 
-            <div className="max-w-4xl px-4 py-6">
+            <div className="px-4 py-6">
                 <div className="flex items-start justify-between gap-4">
                     <Heading
                         title="Locations"
@@ -320,7 +320,7 @@ export default function Locations({ locations }: { locations: Location[] }) {
                 </div>
 
                 {locations.length === 0 ? (
-                    <div className="rounded-lg border border-dashed p-10 text-center">
+                    <div className="rounded-xl border border-dashed p-10 text-center">
                         <p className="mb-4 font-medium">
                             Add your first location
                         </p>
@@ -329,14 +329,14 @@ export default function Locations({ locations }: { locations: Location[] }) {
                         </Button>
                     </div>
                 ) : (
-                    <ul className="divide-y rounded-lg border">
+                    <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                         {locations.map((location) => (
                             <li
                                 key={location.id}
-                                className="flex flex-wrap items-center justify-between gap-4 p-4"
+                                className="flex flex-col justify-between gap-4 rounded-xl border bg-card p-4"
                             >
                                 <div className="min-w-0 space-y-1">
-                                    <p className="flex items-center gap-2 font-medium">
+                                    <p className="flex items-center justify-between gap-2 font-medium">
                                         {location.name}
                                         {!location.is_active && (
                                             <Badge variant="secondary">
