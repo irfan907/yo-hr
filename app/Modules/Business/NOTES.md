@@ -21,7 +21,7 @@ The owner signs in to the admin panel and sets the brand, the work locations and
 - They run their locations like the owner does: rota, attendance, requests, settings and history. Any other location, or an inactive one, is "not found".
 - "Can manage pay" adds Hours and pay, Pay types and changing people's pay. Without it, no pay is shown or sent to the page.
 - Only the owner can change the brand, add or deactivate locations, add managers, and deactivate or reactivate staff.
-- Nobody but the owner can change their own hours or pay. A manager who also works shifts is linked to their staff record, by the owner or by having the same email. Automatic approval still applies to them.
+- Nobody but the owner can change their own hours or pay. A manager who also works shifts is linked to their staff record, by the owner or by having the same email. A location's automatic approval leaves their own hours out, unless "Approve their own hours automatically" is ticked for them.
 - Taking away every location ends their access straight away. The login stays, so the change log still has their name.
 
 ## Rules
