@@ -26,7 +26,9 @@ class ManagersController extends Controller
     {
         return Inertia::render('business/managers', [
             'managers' => User::query()->where('is_owner', false)->with('locations')->orderBy('name')->get()->toBase()->map(fn (User $manager) => [
-                ...$manager->only(['id', 'name', 'email', 'can_manage_pay', 'auto_approves_own_hours', 'staff_id']),
+                ...$manager->only(['id', 'name', 'email', 'can_manage_pay', 'auto_approves_own_hours']),
+                // Also when only the email links them, so the form keeps the link if the email changes.
+                'staff_id' => $manager->ownStaffId(),
                 'location_ids' => $manager->locations->pluck('id'),
                 'invite_status' => $manager->inviteStatus()->value,
             ]),
@@ -49,7 +51,7 @@ class ManagersController extends Controller
         abort_if($manager->is_owner, 404);
         $this->save($request, $manager);
 
-        return $this->backToList('Manager saved.');
+        return $this->backToList($manager->wasChanged('invite_token_hash') ? 'Manager saved. The old invite no longer works, so send a new one.' : 'Manager saved.');
     }
 
     public function invite(User $manager): RedirectResponse

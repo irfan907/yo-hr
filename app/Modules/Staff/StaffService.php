@@ -53,7 +53,14 @@ class StaffService
             $oldStart = $staff->start_date;
             // A new email must not hide that a manager's login is the same person.
             User::query()->where('is_owner', false)->whereNull('staff_id')->where('email', $staff->email)->update(['staff_id' => $staff->id]);
-            $staff->update($details);
+            $staff->fill($details);
+
+            // The invite went to the old address, which may be someone else's.
+            if ($staff->isDirty('email') && $staff->joined_at === null) {
+                $staff->forceFill(['invite_token_hash' => null, 'invite_expires_at' => null]);
+            }
+
+            $staff->save();
             $changes = $staff->locations()->sync($locationIds);
 
             if (! $staff->start_date->isSameDay($oldStart)) {

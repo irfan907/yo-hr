@@ -138,7 +138,7 @@ class StaffController extends Controller
         $details = $this->validateDetails($request, $staff);
 
         $this->staffService->update($staff, $details['staff'], $details['location_ids']);
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Details saved.']);
+        Inertia::flash('toast', ['type' => 'success', 'message' => $staff->wasChanged('invite_token_hash') ? 'Details saved. The old invite no longer works, so send a new one.' : 'Details saved.']);
 
         return to_route('staff.edit', $staff);
     }

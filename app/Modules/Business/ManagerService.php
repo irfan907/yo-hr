@@ -34,6 +34,12 @@ class ManagerService
             $manager->forceFill($details);
             // The same email is the same person, even if the owner didn't say so.
             $manager->staff_id = $manager->ownStaffId();
+
+            // The invite went to the old address, which may be someone else's.
+            if ($manager->isDirty('email') && $manager->joined_at === null) {
+                $manager->forceFill(['invite_token_hash' => null, 'invite_expires_at' => null]);
+            }
+
             $manager->save();
             $manager->locations()->sync($locationIds);
             $new = $this->describe($manager->unsetRelation('locations'));

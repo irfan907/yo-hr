@@ -29,7 +29,7 @@ The owner and managers set up pay types and staff records, assign people to loca
 - A pay type's kind is fixed once assigned. A pay type in use, now or from a future date, can't be deactivated.
 - Staff and pay lines are never deleted. Deactivating sets `left_on` to today.
 - Paid break minutes can change from any day.
-- An invite works once and expires after 7 days. Sending a new one stops the old one working.
+- An invite works once and expires after 7 days. Sending a new one, or correcting the email before they join, stops the old one working.
 - The `staff` guard accepts tokens that belong to staff only. Admin sessions and owner logins are refused.
 - Deactivating someone or resetting their password deletes their tokens, so access ends straight away.
 
