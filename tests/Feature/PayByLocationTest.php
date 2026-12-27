@@ -56,6 +56,12 @@ test('overtime is worked out and approved separately, and My hours adds it toget
         ->and(app(PayService::class)->weekOvertime($this->station, $morgan, CarbonImmutable::parse('2027-05-03')))->toMatchArray(['worked_minutes' => 60, 'approved_minutes' => null]);
 
     $approve($this->station, 20)->assertSessionHasNoErrors();
+    $locations = $this->actingAs($morgan, 'staff')->getJson('/api/hours?week=2027-05-03')->json('locations');
+    auth()->shouldUse('web');
+    expect(array_column($locations, 'overtime', 'name'))->toBe([
+        $this->high->name => ['minutes' => 30, 'approved_minutes' => 30, 'status' => 'Approved'],
+        'Station Road' => ['minutes' => 60, 'approved_minutes' => 20, 'status' => 'Partly approved'],
+    ])->and(array_column($locations, 'counted_minutes'))->toBe([450, 450]);
     expect($hours())->toBe(['minutes' => 90, 'approved_minutes' => 50, 'status' => 'Partly approved'])
         ->and(totalsFor('2027-05-01')['rows'][0]['overtime_minutes'])->toBe(30)
         ->and(totalsFor('2027-05-01', location: $this->station)['rows'][0]['overtime_minutes'])->toBe(20);
