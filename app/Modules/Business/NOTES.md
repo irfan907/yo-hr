@@ -7,13 +7,13 @@ The owner signs in to the admin panel and sets the brand, the work locations and
 ## How it works
 
 1. `php artisan owner:create` creates the only owner login. There is no public sign-up.
-2. One `business_settings` row holds what is the same everywhere: the brand and the currency. Until it is saved, `BusinessSetting::current()` returns the starting values. `php artisan db:seed` saves them on a new copy, and never changes settings that are already saved.
+2. One `business_settings` row holds what is the same everywhere: the brand. Until it is saved, `BusinessSetting::current()` returns the starting values. `php artisan db:seed` saves them on a new copy, and never changes settings that are already saved.
 3. The brand name and logo are shared with every admin page, including login, by `HandleInertiaRequests`.
 4. The sun or moon button at the top right of every admin page switches between light, dark and same as the device. The choice is kept in that browser, not in the database.
 5. Every admin page, including login, is under `/admin`, and `/` goes there. Pages staff open from an email are outside it, because the staff app reads the invite link.
-6. Each location is managed on its own, under `/admin/locations/{location}`: Today, Rota, Attendance, History and Location settings. The address says which one, so two tabs can have different locations open.
+6. Each location is managed on its own, under `/admin/locations/{location}`: Today, Rota, Attendance, Hours and pay, Pay types, History and Location settings. The address says which one, so two tabs can have different locations open.
 7. After login, `/admin` opens the only active location, or asks which one when there are several. The menu's switcher changes location, and is hidden with only one.
-8. The menu has the open location's pages first, then Whole business (Hours and pay, Staff, Locations, Pay types), with Settings at the bottom.
+8. The menu has the open location's pages first, then Whole business (Staff and Locations), with Settings at the bottom.
 
 ## Rules
 
@@ -21,15 +21,15 @@ The owner signs in to the admin panel and sets the brand, the work locations and
 - Automatic approval starts off and kiosk photos start on. Attendance's NOTES.md says what they do.
 - The brand colour is a six-digit code such as `#1d4ed8`. Text on it is black or white, whichever has more contrast.
 - Logos are PNG, JPG or WebP, up to 1 MB. A new logo replaces the old file, and the owner can remove it.
-- The currency starts as GBP and can be changed. It only changes how amounts are labelled; nothing is converted.
+- Each location has its own currency. It starts as GBP and can be changed in its settings. It only changes how amounts are labelled; nothing is converted.
 - The timezone is Laravel's `config('app.timezone')`, not a setting on this screen.
 - A location has a name, address, point on the map and clock-in distance (starts at 100 metres, 10 to 5,000 allowed).
 - Locations are deactivated, never deleted, and can be activated again. Deactivating one names the staff who work at no other active location.
-- A location's History page shows who changed it or its rota, newest first, up to 200 changes.
+- A location's History page shows who changed it or its rota, or finalised its payroll, newest first, up to 200 changes.
 
 ## Files
 
-- BusinessSettingsController.php: the brand and currency screen
+- BusinessSettingsController.php: the brand screen
 - LocationsController.php: the locations screen, choosing one after login, and each location's settings and history
 - BackupService.php: backs up and restores, used by the commands in app/Console/Commands
 - TestTools.php, TestToolsController.php: pretend another time or place on a test copy
@@ -69,7 +69,6 @@ The owner signs in to the admin panel and sets the brand, the work locations and
 ## Decisions
 
 - A shift, record, photo or request opened under another location's address is not found.
-- Currency stays for the whole business until payroll is separate for each location.
 - `BusinessSetting::current()` is read once in each request or job (a scoped binding in AppServiceProvider), and again after it is saved.
 - Only two-decimal currencies are offered, because money is stored in hundredths.
 - The map uses Leaflet with OpenStreetMap, approved by the owner. It needs no API key.

@@ -2,7 +2,9 @@
 
 ## What it does
 
-Works out counted hours, weekly overtime and gross pay. The owner sees them on Hours and pay.
+Works out counted hours, weekly overtime and gross pay, separately for each location. The owner sees them on each location's Hours and pay page.
+
+Someone who works at two locations has two payrolls. Their hours, overtime, contracted hours and salary at one never affect the other.
 
 ## Counted hours
 
@@ -15,10 +17,10 @@ Works out counted hours, weekly overtime and gross pay. The owner sees them on H
 
 ## Pay
 
-- Only approved records count. Everything left out is listed with the reason.
+- Only approved records count. Everything left out is listed with the reason, including work by someone with no pay type at that location.
 - Hourly: approved minutes × the rate on the day the shift started.
 - Salary: yearly salary ÷ 12, in monthly totals only.
-- Someone who started, left, or changed to a pay type with a different salary (or none) partway through a month has no salary worked out. The owner enters one amount for the month, shown on the last salaried pay type.
+- Someone who started or stopped at this location, left, or changed to a pay type with a different salary (or none) partway through a month has no salary worked out. The owner enters one amount for the month, shown on the last salaried pay type.
 - One row for each rate. Each amount is rounded to the penny once.
 
 ## Overtime
@@ -32,8 +34,11 @@ Works out counted hours, weekly overtime and gross pay. The owner sees them on H
 ## Finalising
 
 - The owner finalises a week or month once it is over and nothing is left out of its totals.
-- It deletes the kiosk photos of every record in those days, for good, and is saved in the change log.
-- It doesn't lock anything. A record can still be reopened with a reason.
+- It saves the totals as they were paid. The page and export show those from then on.
+- It locks the period at that location: its records, overtime and part-month salaries can't change, and pay can't change from a day inside or before it. A record can't be added or moved in either.
+- It deletes the kiosk photos of that location's records in those days, for good.
+- The owner can undo it with a reason, change what is wrong and finalise again. The photos don't come back.
+- Finalising and undoing are in the location's History, without amounts.
 
 ## Export
 
@@ -56,10 +61,14 @@ Works out counted hours, weekly overtime and gross pay. The owner sees them on H
 
 - Attendance shows counted hours in its list, on each record and in My hours. My hours also shows overtime, without pay.
 - Attendance deletes the photos (`KioskService::deletePhotos()`).
+- Staff refuses a pay change that `payChangeProblem()` says would alter a finalised payroll. RecordService asks `finalisedProblem()` before any change to a record.
 - Staff holds the pay types, their amounts and paid break minutes, and who is on which.
 
 ## Decisions
 
+- Payrolls finalised before totals were saved have none, so theirs are still worked out each time. Their periods are locked like any other.
+- Clocking in and out is never refused by a finalised payroll.
+- The app's My hours adds the overtime of every location together, because installed apps show only one amount.
 - The Excel file is written by hand because it needs only text, numbers and bold headings. It uses PHP's zip extension.
 - An approval of 0 minutes means the owner decided none of it counts. No approval means it is still waiting.
 - If a later change leaves less overtime than was approved, only the lower amount is paid.

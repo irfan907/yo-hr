@@ -60,6 +60,7 @@ Every owner screen shows one location. “A setting” below means that location
 - A record can be approved when it is finished, every break has an end, any early start is answered and any location request is answered.
 - Records with an open flag can't be approved from the list. The owner opens them and approves them there.
 - Changing the clock-in asks the early start question again.
+- Nothing in a finalised payroll can be corrected, added, approved, reopened or moved. The owner undoes the finalising first, in Hours and pay.
 - A record can't overlap another one for the same person, or be in the future.
 - An added record is at the open location, and the person must be assigned there.
 - A record at the wrong location can be moved to another of the person's active locations, with a reason, before it is approved. It loses its shift, which belongs to the old location, so it becomes Unscheduled. Its waiting requests move too.
