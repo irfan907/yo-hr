@@ -26,6 +26,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $remember_token
  * @property bool $is_owner
  * @property bool $can_manage_pay whether a manager can see and change pay
+ * @property bool $auto_approves_own_hours whether a location's automatic approval includes a manager's own hours
  * @property int|null $staff_id their own staff record, if they also work shifts
  * @property CarbonImmutable|null $invite_expires_at
  * @property CarbonImmutable|null $joined_at when they first chose a password
@@ -41,7 +42,7 @@ class User extends Authenticatable
     use HasFactory, Notifiable;
 
     /** @var array<string, mixed> */
-    protected $attributes = ['is_owner' => false, 'can_manage_pay' => false];
+    protected $attributes = ['is_owner' => false, 'can_manage_pay' => false, 'auto_approves_own_hours' => false];
 
     /**
      * Whoever is signed in to the admin panel. Never someone signed in to the staff app.
@@ -124,6 +125,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_owner' => 'boolean',
             'can_manage_pay' => 'boolean',
+            'auto_approves_own_hours' => 'boolean',
             'staff_id' => 'integer',
             'invite_expires_at' => UtcDateTime::class,
             'joined_at' => UtcDateTime::class,

@@ -26,7 +26,7 @@ class ManagersController extends Controller
     {
         return Inertia::render('business/managers', [
             'managers' => User::query()->where('is_owner', false)->with('locations')->orderBy('name')->get()->toBase()->map(fn (User $manager) => [
-                ...$manager->only(['id', 'name', 'email', 'can_manage_pay', 'staff_id']),
+                ...$manager->only(['id', 'name', 'email', 'can_manage_pay', 'auto_approves_own_hours', 'staff_id']),
                 'location_ids' => $manager->locations->pluck('id'),
                 'invite_status' => $manager->inviteStatus()->value,
             ]),
@@ -91,6 +91,7 @@ class ManagersController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255', Rule::unique(User::class)->ignore($manager)],
             'can_manage_pay' => ['required', 'boolean'],
+            'auto_approves_own_hours' => ['required', 'boolean'],
             'staff_id' => ['nullable', 'integer', Rule::exists(Staff::class, 'id')],
             // Nobody can be added without one, but taking the last one away ends their access.
             'location_ids' => [$manager->exists ? 'nullable' : 'required', 'array'],
@@ -104,6 +105,7 @@ class ManagersController extends Controller
             'name' => $validated['name'],
             'email' => $validated['email'],
             'can_manage_pay' => (bool) $validated['can_manage_pay'],
+            'auto_approves_own_hours' => (bool) $validated['auto_approves_own_hours'],
             'staff_id' => isset($validated['staff_id']) ? (int) $validated['staff_id'] : null,
         ], array_map(intval(...), array_values($validated['location_ids'] ?? [])));
     }

@@ -18,7 +18,7 @@ class ManagerService
     public const INVITE_DAYS = 7;
 
     /**
-     * @param  array{name: string, email: string, can_manage_pay: bool, staff_id: int|null}  $details
+     * @param  array{name: string, email: string, can_manage_pay: bool, auto_approves_own_hours: bool, staff_id: int|null}  $details
      * @param  list<int>  $locationIds  none ends their access, and their name stays in the history
      */
     public function save(User $manager, array $details, array $locationIds): void
@@ -85,7 +85,7 @@ class ManagerService
     private function describe(User $manager): array
     {
         return [
-            ...$manager->only(['name', 'email', 'can_manage_pay', 'staff_id']),
+            ...$manager->only(['name', 'email', 'can_manage_pay', 'auto_approves_own_hours', 'staff_id']),
             'locations' => $manager->locations->map(fn (Location $location) => $location->name)->all(),
         ];
     }
