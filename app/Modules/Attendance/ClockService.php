@@ -58,18 +58,20 @@ class ClockService
      */
     public function clockOut(Staff $staff, array $position, ClockMethod $method): void
     {
-        $record = $this->openRecord($staff);
+        DB::transaction(function () use ($staff, $position, $method) {
+            $record = $this->openRecord($staff);
 
-        if ($record) {
+            if (! $record) {
+                return;
+            }
+
             $this->checkPosition($record->location, $position);
-            DB::transaction(function () use ($record, $position, $method) {
-                $this->finishRecord($record, $position, $method, isProvisional: false);
+            $this->finishRecord($record, $position, $method, isProvisional: false);
 
-                if ($record->location->auto_approves_records) {
-                    $this->recordService->approveIfNothingToCheck($record->refresh());
-                }
-            });
-        }
+            if ($record->location->auto_approves_records) {
+                $this->recordService->approveIfNothingToCheck($record->refresh());
+            }
+        });
     }
 
     /**
@@ -252,6 +254,7 @@ class ClockService
         return Shift::query()
             ->where('staff_id', $staff->id)
             ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId))
+            ->whereRelation('location', 'is_active', true)
             ->whereNotNull('published_at')
             ->where('ends_at', '>', now()->utc())
             ->whereDoesntHave('attendanceRecord')

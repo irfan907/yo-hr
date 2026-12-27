@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property CarbonImmutable $starts_on
  * @property CarbonImmutable $ends_on
  * @property CarbonImmutable $finalised_at
- * @property array<string, mixed>|null $totals what PayService::totals() gave, or null if finalised before these were kept
+ * @property array<string, mixed>|null $totals what PayService::totals() gave and its currency, which older ones don't have, or null if finalised before these were kept
  */
 #[Fillable(['location_id', 'starts_on', 'ends_on', 'finalised_at', 'totals'])]
 class FinalisedPayroll extends Model

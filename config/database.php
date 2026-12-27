@@ -39,9 +39,11 @@ return [
             'prefix' => '',
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
             'busy_timeout' => null,
-            'journal_mode' => null,
+            // Pages can be read while someone is saving.
+            'journal_mode' => 'WAL',
             'synchronous' => null,
-            'transaction_mode' => 'DEFERRED',
+            // Two people saving at once take turns. DEFERRED makes one of them fail with "database is locked".
+            'transaction_mode' => 'IMMEDIATE',
         ],
 
         'mysql' => [

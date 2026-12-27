@@ -323,3 +323,19 @@ test('a photo of another location is not found', function () {
     $this->get(route('attendance-photos.show', $photo))->assertOk();
     $this->get(route('attendance-photos.show', [makeLocation('Station Road'), $photo]))->assertNotFound();
 });
+
+test('an evening shift elsewhere doesn’t stop someone clocking in where the kiosk is', function () {
+    [$high, $station] = [makeLocation(), makeLocation('Station Road')];
+    $sam = makeStaff(payType: [makePayType(), makePayType(location: $station)]);
+    $pin = givePin($sam);
+    makeShift($sam, '2026-12-29 18:00', '2026-12-29 22:00', ['location_id' => $high->id]);
+
+    kiosk($pin, at: $station)->assertOk()->assertJsonPath('situation', 'no_shift')->assertJsonPath('location_id', $station->id);
+    kiosk($pin, 'clock_in', ['without_shift' => true], $station)->assertOk()->assertJsonPath('situation', 'working');
+    expect(AttendanceRecord::query()->sole()->location_id)->toBe($station->id);
+    $this->travelTo('2026-12-29 12:00');
+    kiosk($pin, 'clock_out', at: $station)->assertOk();
+
+    // The early limit still applies where the shift is.
+    kiosk($pin, 'clock_in', ['without_shift' => true], $high)->assertJsonValidationErrors('too_early');
+});

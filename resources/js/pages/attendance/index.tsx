@@ -49,6 +49,8 @@ export type AttendanceRow = {
     /** The answer to an early start, or null until answered. */
     counts_early_start: boolean | null;
     can_approve: boolean;
+    /** Sent back when approving, so times that changed since aren’t approved. */
+    version: string | null;
     flags: Label[];
     status: Label | null;
 };
@@ -91,6 +93,7 @@ export default function Attendance({ period, filters, staff, records }: Props) {
     const location = useCurrentLocation();
     const { auth } = usePage().props;
     const [selected, setSelected] = useState<number[]>([]);
+    const [isSending, setIsSending] = useState(false);
     const notApproved = records.filter(
         ({ id, status }) =>
             id !== null &&
@@ -109,12 +112,24 @@ export default function Attendance({ period, filters, staff, records }: Props) {
         0,
     );
 
-    const act = (url: string, rows: AttendanceRow[], data = {}) =>
+    const act = (url: string, rows: AttendanceRow[], data = {}) => {
+        setIsSending(true);
         router.put(
             url,
-            { ids: rows.map(({ id }) => id), ...data },
-            { preserveScroll: true, onSuccess: () => setSelected([]) },
+            {
+                ids: rows.map(({ id }) => id),
+                versions: Object.fromEntries(
+                    rows.map(({ id, version }) => [id, version]),
+                ),
+                ...data,
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => setSelected([]),
+                onFinish: () => setIsSending(false),
+            },
         );
+    };
 
     const current = { period: period.type, date: period.from, ...filters };
     const urlFor = (changes: Record<string, string | null>) =>
@@ -239,7 +254,10 @@ export default function Attendance({ period, filters, staff, records }: Props) {
                         </span>
                         <Button
                             size="sm"
-                            disabled={!chosen.some((row) => row.can_approve)}
+                            disabled={
+                                isSending ||
+                                !chosen.some((row) => row.can_approve)
+                            }
                             onClick={() =>
                                 act(
                                     RecordsController.approveMany(location.id)
@@ -255,6 +273,7 @@ export default function Attendance({ period, filters, staff, records }: Props) {
                                 <Button
                                     size="sm"
                                     variant="outline"
+                                    disabled={isSending}
                                     onClick={() =>
                                         act(
                                             RecordsController.answerEarlyStarts(
@@ -270,6 +289,7 @@ export default function Attendance({ period, filters, staff, records }: Props) {
                                 <Button
                                     size="sm"
                                     variant="outline"
+                                    disabled={isSending}
                                     onClick={() =>
                                         act(
                                             RecordsController.answerEarlyStarts(

@@ -140,12 +140,12 @@ class LocationsController extends Controller
     public function updateStatus(Request $request, Location $location, RotaService $rotaService): RedirectResponse
     {
         $validated = $request->validate(['is_active' => ['required', 'boolean']]);
-        $futureShifts = $rotaService->futureShifts(location: $location);
+        $shifts = $rotaService->shiftsToCome($location);
 
-        if (! $validated['is_active'] && $futureShifts->isNotEmpty()) {
+        if (! $validated['is_active'] && $shifts->isNotEmpty()) {
             throw ValidationException::withMessages(['is_active' => sprintf(
-                'Move or remove these future shifts first: %s.',
-                $futureShifts->map(fn (Shift $shift) => "{$shift->staff->name} on {$shift->day->format('D j M')}")->implode(', '),
+                'Move or remove these shifts first: %s.',
+                $shifts->map(fn (Shift $shift) => "{$shift->staff->name} on {$shift->day->format('D j M')}")->implode(', '),
             )]);
         }
 

@@ -124,11 +124,11 @@ class KioskService
         // The tablet stays at its location, so that is where the person is.
         $position = [...$kiosk->location->only(['latitude', 'longitude']), 'accuracy' => 0.0];
 
-        DB::transaction(function () use ($staff, $action, $photo, $withoutShift, $position) {
+        DB::transaction(function () use ($kiosk, $staff, $action, $photo, $withoutShift, $position) {
             $before = $this->clockService->openRecord($staff);
 
             match ($action) {
-                KioskAction::ClockIn => $this->clockService->clockIn($staff, $position, $withoutShift, ClockMethod::Kiosk),
+                KioskAction::ClockIn => $this->clockService->clockIn($staff, $position, $withoutShift, ClockMethod::Kiosk, $this->locationId($kiosk, $staff)),
                 KioskAction::ClockOut => $this->clockService->clockOut($staff, $position, ClockMethod::Kiosk),
                 KioskAction::StartBreak => $this->clockService->startBreak($staff),
                 KioskAction::EndBreak => $this->clockService->endBreak($staff),
@@ -148,6 +148,15 @@ class KioskService
 
             $record->photos()->create(['action' => $action, 'path' => $path, 'taken_at' => now()]);
         });
+    }
+
+    /**
+     * As if they chose the kiosk's location, so a shift elsewhere doesn't count.
+     * Null for someone who doesn't work there, who is told how far away they are.
+     */
+    private function locationId(Kiosk $kiosk, Staff $staff): ?int
+    {
+        return $staff->locations->contains($kiosk->location) ? $kiosk->location_id : null;
     }
 
     /**

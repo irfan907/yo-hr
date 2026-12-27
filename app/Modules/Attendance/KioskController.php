@@ -116,6 +116,6 @@ class KioskController extends Controller
 
     private function describe(Kiosk $kiosk, Staff $staff): JsonResponse
     {
-        return response()->json(['name' => $staff->name, 'needs_photo' => $kiosk->location->takes_kiosk_photos, ...$this->clockService->home($staff)]);
+        return response()->json(['name' => $staff->name, 'needs_photo' => $kiosk->location->takes_kiosk_photos, ...$this->clockService->home($staff, $kiosk->location_id)]);
     }
 }

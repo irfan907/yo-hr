@@ -72,15 +72,15 @@ class RecordsController extends Controller
     public function update(Request $request, Location $location, AttendanceRecord $record): RedirectResponse
     {
         Gate::authorize('manage-work-of', $record->staff);
-        $this->recordService->correct($record, $this->validateTimes($request, needsClockOut: false));
+        $this->recordService->correct($record, $this->validateTimes($request, needsClockOut: false), $this->validateVersion($request));
 
         return $this->backToRecord($record, 'Record corrected.');
     }
 
-    public function approve(Location $location, AttendanceRecord $record): RedirectResponse
+    public function approve(Request $request, Location $location, AttendanceRecord $record): RedirectResponse
     {
         Gate::authorize('manage-work-of', $record->staff);
-        $this->recordService->approve($record);
+        $this->recordService->approve($record, $this->validateVersion($request));
 
         return $this->backToRecord($record, 'Record approved.');
     }
@@ -111,12 +111,15 @@ class RecordsController extends Controller
     }
 
     /**
-     * Approve several from the list. Any with something to look at are left for the owner to open.
+     * Approve several from the list. Any with something to look at, or changed since the list was opened, are left for the owner to open.
      */
     public function approveMany(Request $request, Location $location): RedirectResponse
     {
+        $versions = $request->validate(['versions' => ['array'], 'versions.*' => ['string']])['versions'] ?? [];
         $records = $this->validateRecords($request, $location);
-        $approved = $records->filter(fn (AttendanceRecord $record) => $this->attendanceService->canApproveFromList($record))
+        $approved = $records
+            ->filter(fn (AttendanceRecord $record) => ($versions[$record->id] ?? null) === null || $versions[$record->id] === $this->attendanceService->version($record))
+            ->filter(fn (AttendanceRecord $record) => $this->attendanceService->canApproveFromList($record) && ! $this->recordService->isOverlapping($record))
             ->each(fn (AttendanceRecord $record) => $this->recordService->approve($record))
             ->count();
         $left = $records->count() - $approved;
@@ -145,6 +148,14 @@ class RecordsController extends Controller
         $ids = $request->validate(['ids' => ['required', 'array'], 'ids.*' => ['integer']])['ids'];
 
         return $location->records()->whereKey($ids)->whereNot('staff_id', User::current()->ownStaffId() ?? 0)->with(['shift', 'breaks', 'location'])->get();
+    }
+
+    /**
+     * Which times the page showed.
+     */
+    private function validateVersion(Request $request): ?string
+    {
+        return $request->validate(['version' => ['nullable', 'string']])['version'] ?? null;
     }
 
     /**

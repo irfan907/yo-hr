@@ -174,12 +174,12 @@ export default function Rota({
     };
 
     const publish = () => {
+        setIsPublishing(true);
         router.post(
             RotaController.publish(location.id).url,
             { week: period.week_starts_on },
             {
                 preserveScroll: true,
-                onStart: () => setIsPublishing(true),
                 onFinish: () => setIsPublishing(false),
             },
         );

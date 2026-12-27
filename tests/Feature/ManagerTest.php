@@ -246,3 +246,37 @@ test('the owner decides whether a manager’s own hours are approved automatical
         ->and(ChangeLog::query()->where('action', 'manager changed')->sole()->new_values['auto_approves_own_hours'])->toBeTrue();
     $this->get(route('managers.index'))->assertInertia(fn (Assert $page) => $page->where('managers.0.auto_approves_own_hours', true));
 });
+
+test('correcting the email of an invited manager stops the invite sent to the old one', function () {
+    $manager = invitedManager('morgna@example.com');
+    $code = managerInviteCode($manager);
+
+    // Anything else can change without a new invite.
+    $this->put(route('managers.update', $manager), managerForm(['name' => 'Morgan M', 'email' => 'morgna@example.com']))->assertSessionHasNoErrors();
+    expect($manager->refresh()->inviteStatus())->toBe(InviteStatus::Invited);
+
+    $this->put(route('managers.update', $manager), managerForm())->assertSessionHasNoErrors()
+        ->assertInertiaFlash('toast.message', 'Manager saved. The old invite no longer works, so send a new one.');
+    expect($manager->refresh()->inviteStatus())->toBe(InviteStatus::NotInvited);
+    $this->post(route('logout'));
+    $this->post(route('manager-invite', $code), NEW_PASSWORD)->assertSessionHasErrors('password');
+    expect($manager->refresh()->joined_at)->toBeNull();
+});
+
+test('a manager linked to a staff record only by their email stays linked when it changes', function () {
+    $manager = User::factory()->manager($this->high)->create(['email' => 'sam.shaw@example.com']);
+    // Added later, so the link was never saved.
+    $sam = makeStaff();
+    $shown = null;
+    $this->get(route('managers.index'))->assertInertia(function (Assert $page) use (&$shown) {
+        $shown = $page->toArray()['props']['managers'][0]['staff_id'];
+    });
+    expect($shown)->toBe($sam->id);
+
+    $this->put(route('managers.update', $manager), managerForm(['staff_id' => $shown]))->assertSessionHasNoErrors();
+    expect($manager->refresh()->email)->toBe('morgan@example.com')->and($manager->ownStaffId())->toBe($sam->id);
+
+    // The owner can still say it is someone else.
+    $this->put(route('managers.update', $manager), managerForm(['staff_id' => null]))->assertSessionHasNoErrors();
+    expect($manager->refresh()->ownStaffId())->toBeNull();
+});

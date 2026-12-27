@@ -44,7 +44,9 @@ class StaffController extends Controller
             'staff' => (clone $staff)
                 ->with(['locations' => fn (Relation $query) => $query->whereKey($locations->modelKeys()), 'payHistory.payType'])
                 ->when($filters['search'] ?? null, fn (Builder $query, string $search) => $query->whereLike('name', "%{$search}%"))
-                ->when($filters['location'] ?? null, fn (Builder $query, $location) => $query->whereRelation('locations', 'locations.id', $location))
+                ->when($filters['location'] ?? null, fn (Builder $query, $location) => $query->whereHas('locations', fn (Builder $query) => $query->whereKey($location)
+                    // Any other would show who also works somewhere this manager doesn't run.
+                    ->whereKey($locations->modelKeys())))
                 ->when($status !== 'all', fn (Builder $query) => $query->where('is_active', $status === 'active'))
                 ->orderBy('name')
                 ->get()
@@ -138,7 +140,7 @@ class StaffController extends Controller
         $details = $this->validateDetails($request, $staff);
 
         $this->staffService->update($staff, $details['staff'], $details['location_ids']);
-        Inertia::flash('toast', ['type' => 'success', 'message' => 'Details saved.']);
+        Inertia::flash('toast', ['type' => 'success', 'message' => $staff->wasChanged('invite_token_hash') ? 'Details saved. The old invite no longer works, so send a new one.' : 'Details saved.']);
 
         return to_route('staff.edit', $staff);
     }
@@ -153,7 +155,7 @@ class StaffController extends Controller
         $problem = match (true) {
             $staff->locations->count() === 1 => "{$location->name} is their only location. Ask the owner to deactivate them.",
             $this->rotaService->futureShifts($staff, $location)->isNotEmpty() => "There are future shifts at {$location->name}. Remove them first.",
-            default => null,
+            default => $this->clockedInProblem($staff, [$location->id]),
         };
 
         if ($problem) {
@@ -350,9 +352,27 @@ class StaffController extends Controller
             throw ValidationException::withMessages(['location_ids' => "There are future shifts at {$removedShift->location->name}. Move or remove them first."]);
         }
 
+        $removedIds = $staff?->locations->pluck('id')->diff($locationIds)->all() ?? [];
+
+        if ($staff && $problem = $this->clockedInProblem($staff, $removedIds)) {
+            throw ValidationException::withMessages(['location_ids' => $problem]);
+        }
+
         unset($validated['location_ids']);
 
         return ['staff' => $validated, 'location_ids' => $locationIds];
+    }
+
+    /**
+     * Why someone can't be taken off these locations yet, or null if they can.
+     *
+     * @param  array<int>  $locationIds
+     */
+    private function clockedInProblem(Staff $staff, array $locationIds): ?string
+    {
+        $record = AttendanceRecord::query()->where('staff_id', $staff->id)->where('is_open', true)->whereIn('location_id', $locationIds)->first();
+
+        return $record ? "{$staff->name} is clocked in at {$record->location->name}. That record must be closed first." : null;
     }
 
     /**

@@ -6,6 +6,7 @@ use App\Models\AttendanceRecord;
 use App\Models\ChangeLog;
 use App\Models\StaffRequest;
 use App\Models\User;
+use App\Modules\Attendance\RecordService;
 use App\Modules\Pay\PayService;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -271,11 +272,13 @@ test('automatic approval leaves unplanned work, location requests and waiting re
         ->and(AttendanceRecord::whereNotNull('approved_at')->count())->toBe(0);
 });
 
-test('a time the owner enters is marked as theirs', function () {
+test('a time entered by the owner or a manager is marked as entered by hand', function () {
     $record = makeRecord(makeShift($this->sam), '2026-12-29 09:12', '2026-12-29 17:00', changes: ['clocked_in_with' => ClockMethod::App, 'clocked_out_with' => ClockMethod::Kiosk]);
     $this->put(route('records.update', $record), times())->assertSessionHasNoErrors();
 
     expect($record->refresh()->clocked_in_with)->toBe(ClockMethod::Owner)->and($record->clocked_out_with)->toBe(ClockMethod::Kiosk);
+    // Whoever is looking, manager or owner.
+    $this->get(route('records.show', $record))->assertInertia(fn (Assert $page) => $page->where('record.clocked_in_with', 'Entered by hand'));
 });
 
 test('an added record must be at the shift’s location, or one the person is assigned to', function () {
@@ -370,4 +373,104 @@ test('someone else’s hours are still approved automatically when their manager
     User::factory()->manager($this->sam->locations->first())->create(['staff_id' => makeStaff('Morgan Miles')->id]);
 
     expect(workShift()->approved_at)->not->toBeNull();
+});
+
+/** What the record's page shows, as the page would send it back. */
+function shownVersion(AttendanceRecord $record): string
+{
+    return test()->get(route('records.show', $record))->viewData('page')['props']['record']['version'];
+}
+
+const CHANGED = ['version' => 'This record changed since you opened it. Check its times, then try again.'];
+
+test('a record can’t be added over one still open, even at another location', function () {
+    $station = makeLocation('Station Road');
+    $priya = makeStaff('Priya Patel', [makePayType(), makePayType(location: $station)]);
+    makeRecord($priya, '2026-12-30 08:00', null, changes: ['location_id' => $station->id]);
+    $add = fn (string $in, string $out) => $this->post(route('records.store'), ['staff_id' => $priya->id, ...times(['clocked_in' => "2026-12-30T{$in}", 'clocked_out' => "2026-12-30T{$out}"])]);
+    $problem = 'These times overlap another record for this person.';
+
+    $add('09:00', '10:00')->assertSessionHasErrors(['clocked_in' => $problem]);
+    $add('07:00', '08:30')->assertSessionHasErrors(['clocked_in' => $problem]);
+    $add('06:00', '08:00')->assertSessionHasNoErrors();
+    expect(AttendanceRecord::query()->count())->toBe(2);
+});
+
+test('an open record’s clock-in can’t be moved over another record', function () {
+    makeRecord($this->sam, '2026-12-30 08:00', '2026-12-30 09:00');
+    $open = makeRecord($this->sam, '2026-12-30 10:00', null);
+
+    $this->put(route('records.update', $open), times(['clocked_in' => '2026-12-30T07:00', 'clocked_out' => null]))->assertSessionHasErrors('clocked_in');
+    $this->put(route('records.update', $open), times(['clocked_in' => '2026-12-30T09:00', 'clocked_out' => null]))->assertSessionHasNoErrors();
+});
+
+test('a forgotten clock-out doesn’t stop later records, but overlapping hours can’t both be approved', function () {
+    $forgotten = makeRecord(makeShift($this->sam, '2026-12-28 09:00', '2026-12-28 17:00'), '2026-12-28 09:00', null);
+    $add = fn (string $in, string $out) => $this->post(route('records.store'), ['staff_id' => $this->sam->id, ...times(['clocked_in' => $in, 'clocked_out' => $out])]);
+    $add('2026-12-28T08:00', '2026-12-28T10:00')->assertSessionHasErrors('clocked_in');
+    $add('2026-12-29T09:00', '2026-12-29T17:00')->assertSessionHasNoErrors();
+    $later = AttendanceRecord::query()->latest('id')->first();
+
+    // They clock out late, after the added record.
+    clock('clock-out', $this->sam)->assertOk();
+    $this->actingAs($this->owner);
+    $this->put(route('records.approve', $later))->assertSessionHasErrors(['approve' => 'These times overlap another record for this person. Correct one of them first.']);
+    $this->put(route('records.approve-many'), ['ids' => [$later->id]])->assertSessionHasNoErrors();
+    expect($later->refresh()->approved_at)->toBeNull();
+
+    $this->put(route('records.update', $forgotten), times(['clocked_in' => '2026-12-28T09:00', 'clocked_out' => '2026-12-28T17:00']))->assertSessionHasNoErrors();
+    $this->put(route('records.approve', $later))->assertSessionHasNoErrors();
+});
+
+test('a correction from an old page is refused, so it can’t undo someone else’s', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:12', '2026-12-29 17:00', [['2026-12-29 12:00', '2026-12-29 12:30']]);
+    $breaks = [['start' => '2026-12-29T12:00', 'end' => '2026-12-29T12:30']];
+    $version = shownVersion($record);
+    $this->put(route('records.update', $record), times(['breaks' => $breaks, 'version' => $version]))->assertSessionHasNoErrors();
+
+    $this->put(route('records.update', $record), times(['clocked_in' => '2026-12-29T09:12', 'clocked_out' => '2026-12-29T16:00', 'breaks' => $breaks, 'version' => $version]))->assertSessionHasErrors(CHANGED);
+    expect($record->refresh()->clocked_in_at->format('H:i'))->toBe('09:00')->and($record->clocked_out_at->format('H:i'))->toBe('17:00');
+
+    // From the new page it works.
+    $this->put(route('records.update', $record), times(['clocked_out' => '2026-12-29T16:00', 'breaks' => $breaks, 'version' => shownVersion($record)]))->assertSessionHasNoErrors();
+});
+
+test('only the times someone saw can be approved', function (Closure $change) {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 08:50', '2026-12-29 17:00', [['2026-12-29 12:00', '2026-12-29 12:30']], ['counts_early_start' => false]);
+    $version = shownVersion($record);
+    $change($record);
+
+    $this->put(route('records.approve', $record), ['version' => $version])->assertSessionHasErrors(CHANGED);
+    expect($record->refresh()->approved_at)->toBeNull();
+
+    $this->put(route('records.approve', $record), ['version' => shownVersion($record)])->assertSessionHasNoErrors();
+    expect($record->refresh()->approved_at)->not->toBeNull();
+})->with([
+    'clock-out' => [fn (AttendanceRecord $record) => $record->update(['clocked_out_at' => '2026-12-29 18:00'])],
+    'break' => [fn (AttendanceRecord $record) => $record->breaks()->first()->update(['ended_at' => '2026-12-29 13:00'])],
+    'early start' => [fn (AttendanceRecord $record) => $record->update(['counts_early_start' => true])],
+]);
+
+test('approving several leaves any that changed since the list was opened', function () {
+    [$same, $changed] = collect(['2026-12-28', '2026-12-29'])->map(fn (string $day) => makeRecord(makeShift($this->sam, "{$day} 09:00", "{$day} 17:00", ['planned_break_minutes' => 0]), "{$day} 09:00", "{$day} 17:00"))->all();
+    $rows = collect($this->get(route('attendance.index', ['date' => '2026-12-28']))->viewData('page')['props']['records']);
+    $changed->update(['clocked_out_at' => '2026-12-29 17:10']);
+
+    $this->put(route('records.approve-many'), ['ids' => $rows->pluck('id')->all(), 'versions' => $rows->pluck('version', 'id')->all()])
+        ->assertInertiaFlash('toast.message', '1 approved. 1 must be opened first.');
+    expect($same->refresh()->approved_at)->not->toBeNull()->and($changed->refresh()->approved_at)->toBeNull();
+});
+
+test('a double-click approves and answers an early start once', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 08:50', '2026-12-29 17:00');
+    $service = app(RecordService::class);
+    // Two requests that both read the record before either saved it.
+    [$first, $second] = [AttendanceRecord::sole(), AttendanceRecord::sole()];
+
+    $service->answerEarlyStart($first, false);
+    $service->answerEarlyStart($second, false);
+    $service->approve($first);
+    $service->approve($second);
+
+    expect(ChangeLog::query()->whereMorphedTo('subject', $record)->oldest('id')->pluck('action')->all())->toBe(['early start answered', 'record approved']);
 });

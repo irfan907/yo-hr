@@ -3,6 +3,7 @@
 namespace App\Modules\Staff;
 
 use App\Models\ChangeLog;
+use App\Models\Location;
 use App\Models\PaidBreakRule;
 use App\Models\PartMonthSalary;
 use App\Models\PayRate;
@@ -53,7 +54,14 @@ class StaffService
             $oldStart = $staff->start_date;
             // A new email must not hide that a manager's login is the same person.
             User::query()->where('is_owner', false)->whereNull('staff_id')->where('email', $staff->email)->update(['staff_id' => $staff->id]);
-            $staff->update($details);
+            $staff->fill($details);
+
+            // The invite went to the old address, which may be someone else's.
+            if ($staff->isDirty('email') && $staff->joined_at === null) {
+                $staff->forceFill(['invite_token_hash' => null, 'invite_expires_at' => null]);
+            }
+
+            $staff->save();
             $changes = $staff->locations()->sync($locationIds);
 
             if (! $staff->start_date->isSameDay($oldStart)) {
@@ -73,14 +81,25 @@ class StaffService
 
     /**
      * Pay that began on the start date still does after the start date is corrected.
+     * Refused if that changes someone's first day at a location inside a finalised payroll.
      */
     private function moveFirstPay(Staff $staff, CarbonImmutable $oldStart): void
     {
-        foreach ($staff->payHistory()->get()->groupBy('location_id') as $lines) {
+        $earlier = $oldStart->min($staff->start_date);
+        $later = $oldStart->max($staff->start_date);
+
+        foreach ($staff->payHistory()->get()->groupBy('location_id') as $locationId => $lines) {
             $first = $lines->firstOrFail();
             $next = $lines->get(1);
+            $isMoving = $first->starts_on->isSameDay($oldStart) && ($next === null || $next->starts_on->gt($staff->start_date));
+            // Someone who joined this location later wasn't there before that day, whatever their start date.
+            $changesFrom = $isMoving ? $earlier : $earlier->max($first->starts_on);
 
-            if ($first->starts_on->isSameDay($oldStart) && ($next === null || $next->starts_on->gt($staff->start_date))) {
+            if ($changesFrom->lte($later) && $problem = $this->payService->finalisedProblem(Location::query()->findOrFail($locationId), $changesFrom, $later)) {
+                $this->refuse($problem, 'start_date');
+            }
+
+            if ($isMoving) {
                 $first->update(['starts_on' => $staff->start_date]);
             }
         }

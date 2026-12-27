@@ -17,6 +17,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Collection as SupportCollection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -113,8 +114,9 @@ class PayService
     {
         $firstDay = $month->startOfMonth();
 
-        if ($problem = $this->finalisedProblem($location, $firstDay, $firstDay->endOfMonth()->startOfDay())) {
-            throw ValidationException::withMessages(['amount' => $problem]);
+        // Only the month's own payroll has salaries. A finalised week in it doesn't.
+        if ($payroll = $this->findFinalised($location, $firstDay, $firstDay->endOfMonth()->startOfDay())) {
+            throw ValidationException::withMessages(['amount' => $this->describeLock($payroll)]);
         }
 
         if (! $this->salaryRateIn($location, $staff, $firstDay) || ! $this->isPartMonth($location, $staff, $firstDay)) {
@@ -226,7 +228,12 @@ class PayService
             ->orderBy('starts_on')
             ->first();
 
-        return $payroll ? "Payroll for {$payroll->starts_on->format('j M')} to {$payroll->ends_on->format('j M Y')} is finalised. Undo that in Hours and pay first." : null;
+        return $payroll ? $this->describeLock($payroll) : null;
+    }
+
+    private function describeLock(FinalisedPayroll $payroll): string
+    {
+        return "Payroll for {$payroll->starts_on->format('j M')} to {$payroll->ends_on->format('j M Y')} is finalised. Undo that in Hours and pay first.";
     }
 
     /**
@@ -246,25 +253,30 @@ class PayService
      */
     public function finalise(Location $location, CarbonImmutable $from, CarbonImmutable $to, bool $isMonth, callable $deletePhotos): int
     {
-        $totals = $this->totals($location, $from, $to, $isMonth);
-        $problem = match (true) {
-            $to->gte(today()) => 'This period hasn’t finished yet.',
-            $this->findFinalised($location, $from, $to) !== null => 'This payroll is already finalised.',
-            $totals['warnings'] !== [] => 'Something is still left out of these totals. Sort that out first.',
-            default => null,
-        };
+        // Checked and saved in one go, so two people can't both finalise it and nothing changes in between.
+        $payroll = DB::transaction(function () use ($location, $from, $to, $isMonth) {
+            $totals = $this->totals($location, $from, $to, $isMonth);
+            $problem = match (true) {
+                $to->gte(today()) => 'This period hasn’t finished yet.',
+                $this->findFinalised($location, $from, $to) !== null => 'This payroll is already finalised.',
+                $totals['warnings'] !== [] => 'Something is still left out of these totals. Sort that out first.',
+                default => null,
+            };
 
-        if ($problem) {
-            throw ValidationException::withMessages(['finalise' => $problem]);
-        }
+            if ($problem) {
+                throw ValidationException::withMessages(['finalise' => $problem]);
+            }
 
-        $payroll = FinalisedPayroll::query()->create([
-            'location_id' => $location->id,
-            'starts_on' => $from,
-            'ends_on' => $to,
-            'finalised_at' => now(),
-            'totals' => $totals,
-        ]);
+            return FinalisedPayroll::query()->create([
+                'location_id' => $location->id,
+                'starts_on' => $from,
+                'ends_on' => $to,
+                'finalised_at' => now(),
+                // The location's currency can change later.
+                'totals' => [...$totals, 'currency' => $location->currency->value],
+            ]);
+        });
+        // Files can't be put back, so only once it is really saved.
         $photosDeleted = $deletePhotos();
         ChangeLog::record($payroll, 'payroll finalised', null, [...$this->describePeriod($payroll), 'photos_deleted' => $photosDeleted], locationId: $location->id);
 

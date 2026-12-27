@@ -315,3 +315,51 @@ test('choosing a location doesn’t avoid the early limit of a shift there', fun
     clock('clock-in', $this->sam, changes: ['without_shift' => true, 'location_id' => $stationRoad->id])->assertJsonValidationErrorFor('too_early');
     clock('clock-in', $this->sam, changes: ['location_id' => $this->location->id])->assertJsonPath('record.location', $this->location->name);
 });
+
+test('a location can’t be deactivated during a shift nobody has clocked in to', function () {
+    $this->travelTo('2026-12-29 11:00');
+    $shift = makeShift($this->sam);
+    $draft = makeShift($this->sam, '2026-12-29 10:00', '2026-12-29 12:00', ['published_at' => null]);
+    $deactivate = fn () => $this->actingAs(User::factory()->create(), 'web')->patch(route('locations.status', $this->location), ['is_active' => false]);
+
+    $deactivate()->assertSessionHasErrors(['is_active' => 'Move or remove these shifts first: Sam Shaw on Tue 29 Dec.']);
+    expect($this->location->refresh()->is_active)->toBeTrue();
+
+    $shift->delete();
+    $deactivate()->assertSessionHasNoErrors();
+    expect($this->location->refresh()->is_active)->toBeFalse()->and($draft->exists)->toBeTrue();
+});
+
+test('nobody can clock in to a shift at an inactive location', function () {
+    makeShift($this->sam);
+    $this->location->update(['is_active' => false]);
+
+    $this->actingAs($this->sam, 'staff')->getJson('/api/home')->assertJsonPath('situation', 'no_shift');
+    clock('clock-in', $this->sam)->assertJsonValidationErrors('no_shift');
+    expect(AttendanceRecord::query()->count())->toBe(0);
+});
+
+test('someone can’t be taken off a location while clocked in there', function () {
+    $station = makeLocation('Station Road');
+    $priya = makeStaff('Priya Patel', [makePayType(), makePayType(location: $station)]);
+    makeShift($priya, changes: ['location_id' => $station->id]);
+    clock('clock-in', $priya, at: $station)->assertOk();
+    $save = fn (array $locationIds) => $this->actingAs(User::factory()->create(), 'web')->put(route('staff.update', $priya), [
+        'name' => 'Priya Patel', 'email' => $priya->email, 'start_date' => '2026-01-01', 'location_ids' => $locationIds,
+    ]);
+    $manager = User::factory()->manager($station)->create();
+    $remove = fn () => $this->actingAs($manager, 'web')->delete(route('staff.remove-location', [$priya, $station]));
+    $problem = 'Priya Patel is clocked in at Station Road. That record must be closed first.';
+
+    $save([$this->location->id])->assertSessionHasErrors(['location_ids' => $problem]);
+    $remove()->assertSessionHasErrors(['location' => $problem]);
+    expect($priya->locations()->count())->toBe(2);
+
+    // Only the location they are working at is held.
+    $save([$station->id])->assertSessionHasNoErrors();
+    $save([$this->location->id, $station->id])->assertSessionHasNoErrors();
+    $this->travelTo('2026-12-29 17:00');
+    clock('clock-out', $priya, at: $station)->assertOk();
+    $remove()->assertSessionHasNoErrors();
+    expect($priya->locations()->pluck('locations.id')->all())->toBe([$this->location->id]);
+});

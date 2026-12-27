@@ -171,3 +171,20 @@ test('the app gets the brand with readable text on the colour', function (string
         'name' => 'Corner Cafe', 'logo_url' => null, 'colour' => $colour, 'text_colour' => $textColour,
     ]);
 })->with([['#fde047', '#000000'], ['#14213d', '#ffffff'], ['#ffffff', '#000000'], ['#000000', '#ffffff']]);
+
+test('correcting the email of someone invited stops the invite sent to the old one', function () use ($accept) {
+    $this->actingAs(User::factory()->create());
+    $staff = makeStaff();
+    $code = inviteCode($staff);
+    $save = fn (string $email) => $this->put(route('staff.update', $staff), [
+        'name' => 'Sam Shaw', 'email' => $email, 'start_date' => '2026-01-01', 'location_ids' => $staff->locations->modelKeys(),
+    ])->assertSessionHasNoErrors();
+
+    $save('sam.shaw@example.com')->assertInertiaFlash('toast.message', 'Details saved.');
+    expect($staff->refresh()->inviteStatus())->toBe(InviteStatus::Invited);
+
+    $save('sam.shore@example.com')->assertInertiaFlash('toast.message', 'Details saved. The old invite no longer works, so send a new one.');
+    expect($staff->refresh()->inviteStatus())->toBe(InviteStatus::NotInvited);
+    $this->postJson("/api/invites/{$code}/accept", $accept)->assertUnprocessable();
+    expect($staff->refresh()->joined_at)->toBeNull();
+});

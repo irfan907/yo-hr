@@ -36,8 +36,9 @@ Someone who works at two locations has two payrolls. Their hours, overtime, cont
 ## Finalising
 
 - The owner finalises a week or month once it is over and nothing is left out of its totals.
-- It saves the totals as they were paid. The page and export show those from then on.
-- It locks the period at that location: its records, overtime and part-month salaries can't change, and pay can't change from a day inside or before it. A record can't be added or moved in either.
+- It saves the totals as they were paid, with their currency. The page and export show those from then on.
+- It locks the period at that location: its records and overtime can't change, and pay can't change from a day inside or before it. Nor can a start date change that moves someone's first day there within, into or out of it.
+- Part-month salaries are locked by finalising that month, not by a week in it. A record can't be added or moved in either.
 - It deletes the kiosk photos of that location's records in those days, for good.
 - The owner can undo it with a reason, change what is wrong and finalise again. The photos don't come back.
 - Finalising and undoing are in the location's History, without amounts.
@@ -68,6 +69,7 @@ Someone who works at two locations has two payrolls. Their hours, overtime, cont
 
 ## Decisions
 
+- Payrolls finalised before the currency was saved show the location's current one.
 - Payrolls finalised before totals were saved have none, so theirs are still worked out each time. Their periods are locked like any other.
 - Clocking in and out is never refused by a finalised payroll.
 - The app's My hours sends each location's hours and overtime, and still the two totals, which older installed apps show.

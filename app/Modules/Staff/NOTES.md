@@ -17,7 +17,7 @@ The owner and managers set up pay types and staff records, assign people to loca
 
 - Someone new needs a pay type for each of their locations. If a location is added later, its pay type is chosen on their page, and Hours and pay lists their work there as left out until then.
 - Taking someone off a location ends their pay there after today, with a line that has no pay type. Planned pay changes there are removed. Putting them back the same day keeps their pay, but planned changes must be added again.
-- Correcting a start date also moves the pay lines that began on it.
+- Correcting a start date also moves the pay lines that began on it, unless that changes a finalised payroll.
 - Pay can't change from a day inside or before a finalised payroll.
 - A pay type can be copied from another location, with today's amounts. After that the two are separate. Names are unique within a location.
 - Hourly rates start on any day, contracted hours and overtime rates on a Monday, salary on the 1st of a month.
@@ -29,7 +29,7 @@ The owner and managers set up pay types and staff records, assign people to loca
 - A pay type's kind is fixed once assigned. A pay type in use, now or from a future date, can't be deactivated.
 - Staff and pay lines are never deleted. Deactivating sets `left_on` to today.
 - Paid break minutes can change from any day.
-- An invite works once and expires after 7 days. Sending a new one stops the old one working.
+- An invite works once and expires after 7 days. Sending a new one, or correcting the email before they join, stops the old one working.
 - The `staff` guard accepts tokens that belong to staff only. Admin sessions and owner logins are refused.
 - Deactivating someone or resetting their password deletes their tokens, so access ends straight away.
 
@@ -40,7 +40,7 @@ The owner and managers set up pay types and staff records, assign people to loca
 - They can't add themselves as staff, because they would be choosing their own pay.
 - An email already on the staff list is refused, and only the owner can add that person to another location.
 - Details, invites and PINs are the same everywhere. So a manager can change them only when they manage every location the person has, and never on their own record.
-- They can take someone shared off their own location, unless it is that person's only one or there are future shifts there.
+- They can take someone shared off their own location, unless it is that person's only one, there are future shifts there or they are clocked in there.
 - They can't change the amounts of a pay type they are on, now or before.
 
 ## App routes
@@ -76,7 +76,7 @@ With a staff token: `GET /api/me`, `POST /api/logout`
 ## Works with
 
 - Business: staff are assigned to locations.
-- Rota: deactivating someone lists their future shifts, then removes them. A location can't be taken off someone with future shifts there.
+- Rota: deactivating someone lists their future shifts, then removes them. A location can't be taken off someone with future shifts there, or who is clocked in there.
 - Attendance (step 7) must block deactivating someone who is clocked in.
 - `ChangeLog::record()` is the one shared log. Every module uses it. `location_id` is set only for what the location's History page shows: the location, its rota and finalised payrolls. Pay is left out.
 

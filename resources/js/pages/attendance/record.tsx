@@ -76,12 +76,16 @@ type Props = {
 function Correction({
     record,
     onClose,
+    onChanged,
 }: {
     record: RecordDetails;
     onClose: () => void;
+    /** Someone else changed the record while this was open. */
+    onChanged: (message: string) => void;
 }) {
     const location = useCurrentLocation();
-    const form = useForm<TimesInput>({
+    const form = useForm<TimesInput & { version: string | null }>({
+        version: record.version,
         clocked_in: record.clocked_in_input,
         clocked_out: record.clocked_out_input ?? '',
         breaks: record.break_inputs,
@@ -101,6 +105,7 @@ function Correction({
                     {
                         preserveScroll: true,
                         onSuccess: onClose,
+                        onError: ({ version }) => version && onChanged(version),
                     },
                 );
             }}
@@ -288,30 +293,36 @@ export default function Record({
     const [editing, setEditing] = useState<'times' | 'reopen' | null>(null);
     const [answering, setAnswering] = useState<OpenRequest | null>(null);
     const [error, setError] = useState<string>();
+    const [isSending, setIsSending] = useState(false);
     const status = record.status?.value;
     const canChange = !isOwn && finalisedProblem === null;
     const isOpen = canChange && status !== 'approved' && status !== 'rejected';
 
-    const answerEarlyStart = (counts: boolean) =>
+    const answerEarlyStart = (counts: boolean) => {
+        setIsSending(true);
         router.put(
             RecordsController.answerEarlyStarts(location.id).url,
             { ids: [record.id], counts },
-            { preserveScroll: true },
+            { preserveScroll: true, onFinish: () => setIsSending(false) },
         );
+    };
 
-    const approve = () =>
+    const approve = () => {
+        setIsSending(true);
         router.put(
             RecordsController.approve({
                 location: location.id,
                 record: record.id,
             }).url,
-            {},
+            { version: record.version },
             {
                 preserveScroll: true,
                 onStart: () => setError(undefined),
-                onError: (errors) => setError(errors.approve),
+                onError: (errors) => setError(errors.version ?? errors.approve),
+                onFinish: () => setIsSending(false),
             },
         );
+    };
 
     const facts: [string, React.ReactNode][] = [
         [
@@ -417,6 +428,7 @@ export default function Record({
                                     {record.counts_early_start !== true && (
                                         <Button
                                             variant="outline"
+                                            disabled={isSending}
                                             onClick={() =>
                                                 answerEarlyStart(true)
                                             }
@@ -427,6 +439,7 @@ export default function Record({
                                     {record.counts_early_start !== false && (
                                         <Button
                                             variant="outline"
+                                            disabled={isSending}
                                             onClick={() =>
                                                 answerEarlyStart(false)
                                             }
@@ -441,7 +454,14 @@ export default function Record({
                         {editing === 'times' && isOpen && (
                             <Correction
                                 record={record}
-                                onClose={() => setEditing(null)}
+                                onClose={() => {
+                                    setEditing(null);
+                                    setError(undefined);
+                                }}
+                                onChanged={(message) => {
+                                    setEditing(null);
+                                    setError(message);
+                                }}
                             />
                         )}
                         {editing === 'reopen' && (
@@ -470,6 +490,7 @@ export default function Record({
                                                 <Button
                                                     onClick={approve}
                                                     disabled={
+                                                        isSending ||
                                                         approvalProblem !== null
                                                     }
                                                 >
