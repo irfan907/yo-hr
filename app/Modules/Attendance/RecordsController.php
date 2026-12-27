@@ -7,10 +7,12 @@ use App\Models\AttendanceRecord;
 use App\Models\Location;
 use App\Models\Shift;
 use App\Models\Staff;
+use App\Models\User;
 use App\Modules\Pay\PayService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -29,7 +31,7 @@ class RecordsController extends Controller
             // Why it is locked, or null.
             'finalisedProblem' => $payService->finalisedProblem($location, $record->day),
             // Where it can be moved, if it was recorded at the wrong one.
-            'otherLocations' => $record->staff->locations->where('is_active', true)->whereNotIn('id', [$location->id])->values()->map->only(['id', 'name']),
+            'otherLocations' => $record->staff->locations->where('is_active', true)->whereNotIn('id', [$location->id])->filter(User::current()->canOpen(...))->values()->map->only(['id', 'name']),
         ]);
     }
 
@@ -45,7 +47,7 @@ class RecordsController extends Controller
                 'clocked_in' => $shift->starts_at->format('Y-m-d\TH:i'),
                 'clocked_out' => $shift->ends_at->format('Y-m-d\TH:i'),
             ] : null,
-            'staff' => Staff::query()->knownAt($location)->orderBy('name')->get(['id', 'name']),
+            'staff' => Staff::query()->knownAt($location)->whereKeyNot(User::current()->ownStaffId() ?? 0)->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -55,6 +57,7 @@ class RecordsController extends Controller
             'staff_id' => ['required', 'integer', Rule::exists(Staff::class, 'id')],
             'shift_id' => ['nullable', 'integer', Rule::exists(Shift::class, 'id')->where('staff_id', $request->integer('staff_id'))->where('location_id', $location->id)],
         ], attributes: ['staff_id' => 'person']);
+        Gate::authorize('manage-work-of', Staff::query()->whereKey($who['staff_id'])->firstOrFail());
         $times = $this->validateTimes($request, needsClockOut: true);
 
         $record = $this->recordService->add([
@@ -68,6 +71,7 @@ class RecordsController extends Controller
 
     public function update(Request $request, Location $location, AttendanceRecord $record): RedirectResponse
     {
+        Gate::authorize('manage-work-of', $record->staff);
         $this->recordService->correct($record, $this->validateTimes($request, needsClockOut: false));
 
         return $this->backToRecord($record, 'Record corrected.');
@@ -75,6 +79,7 @@ class RecordsController extends Controller
 
     public function approve(Location $location, AttendanceRecord $record): RedirectResponse
     {
+        Gate::authorize('manage-work-of', $record->staff);
         $this->recordService->approve($record);
 
         return $this->backToRecord($record, 'Record approved.');
@@ -82,6 +87,7 @@ class RecordsController extends Controller
 
     public function reopen(Request $request, Location $location, AttendanceRecord $record): RedirectResponse
     {
+        Gate::authorize('manage-work-of', $record->staff);
         $reason = $request->validate(['reason' => ['required', 'string', 'max:500']])['reason'];
         $this->recordService->reopen($record, $reason);
 
@@ -97,6 +103,8 @@ class RecordsController extends Controller
             'location_id' => ['required', 'integer'],
             'reason' => ['required', 'string', 'max:500'],
         ], ['reason.required' => 'Give a reason. It stays with the record.', 'location_id.required' => 'Choose a location.']);
+        Gate::authorize('manage-work-of', $record->staff);
+        Gate::authorize('open-location', Location::query()->whereKey($validated['location_id'])->firstOrFail());
         $this->recordService->move($record, (int) $validated['location_id'], $validated['reason']);
 
         return $this->backToRecord($record, "Record moved to {$record->location->name}.");
@@ -128,13 +136,15 @@ class RecordsController extends Controller
     }
 
     /**
+     * The ones chosen in the list, leaving out a manager's own.
+     *
      * @return Collection<int, AttendanceRecord>
      */
     private function validateRecords(Request $request, Location $location): Collection
     {
         $ids = $request->validate(['ids' => ['required', 'array'], 'ids.*' => ['integer']])['ids'];
 
-        return $location->records()->whereKey($ids)->with(['shift', 'breaks', 'location'])->get();
+        return $location->records()->whereKey($ids)->whereNot('staff_id', User::current()->ownStaffId() ?? 0)->with(['shift', 'breaks', 'location'])->get();
     }
 
     /**

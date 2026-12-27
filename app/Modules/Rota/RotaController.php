@@ -211,13 +211,13 @@ class RotaController extends Controller
     private function validateShift(Request $request, Location $location): array
     {
         $validated = $request->validate([
-            'staff_id' => ['required', 'integer', Rule::exists(Staff::class, 'id')],
+            'staff_id' => ['required', 'integer', Rule::in(Staff::query()->knownAt($location)->pluck('id'))],
             'day' => ['required', 'date_format:Y-m-d'],
             'start' => ['required', 'date_format:H:i'],
             'end' => ['required', 'date_format:H:i'],
             'planned_break_minutes' => ['required', 'integer', 'between:0,480'],
             'note' => ['nullable', 'string', 'max:500'],
-        ], attributes: ['staff_id' => 'person']);
+        ], ['staff_id.in' => 'This person is not assigned to this location.'], ['staff_id' => 'person']);
 
         return [
             'staff_id' => (int) $validated['staff_id'],
