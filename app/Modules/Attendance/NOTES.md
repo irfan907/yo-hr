@@ -4,7 +4,7 @@
 
 Staff clock in and out and take breaks from the app. The owner sees planned times beside actual times, with anything unusual flagged. The system never makes up a missing time.
 
-Every owner screen shows one location. “A setting” below means that location's own setting.
+Every admin screen shows one location. “The owner” below also means a manager of that location, but a manager can't add, change, approve, reopen or move their own record, or answer their own request. Approving several skips theirs. “A setting” below means that location's own setting.
 
 ## How it works
 

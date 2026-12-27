@@ -2,7 +2,7 @@
 
 ## What it does
 
-Each location has its own rota. The owner plans its shifts for the week, marks people Off, copies last week, and publishes it. Staff see their own published shifts in the app.
+Each location has its own rota. The owner, or a manager of that location, plans its shifts for the week, marks people Off, copies last week, and publishes it. Staff see their own published shifts in the app.
 
 ## How it works
 

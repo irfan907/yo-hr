@@ -9,12 +9,15 @@ use App\Models\PayRate;
 use App\Models\PayType;
 use App\Models\Shift;
 use App\Models\Staff;
+use App\Models\User;
 use App\Modules\Rota\RotaService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -33,10 +36,13 @@ class StaffController extends Controller
             'status' => ['nullable', Rule::in(['active', 'inactive', 'all'])],
         ]);
         $status = $filters['status'] ?? 'active';
+        $locations = User::current()->openLocations()->orderBy('name')->get(['id', 'name', 'is_active']);
+        // The owner also sees anyone without a location.
+        $staff = Staff::query()->when(! User::current()->is_owner, fn (Builder $query) => $query->whereHas('locations', fn (Builder $query) => $query->whereKey($locations->modelKeys())));
 
         return Inertia::render('staff/index', [
-            'staff' => Staff::query()
-                ->with(['locations:id,name', 'payHistory.payType'])
+            'staff' => (clone $staff)
+                ->with(['locations' => fn (Relation $query) => $query->whereKey($locations->modelKeys()), 'payHistory.payType'])
                 ->when($filters['search'] ?? null, fn (Builder $query, string $search) => $query->whereLike('name', "%{$search}%"))
                 ->when($filters['location'] ?? null, fn (Builder $query, $location) => $query->whereRelation('locations', 'locations.id', $location))
                 ->when($status !== 'all', fn (Builder $query) => $query->where('is_active', $status === 'active'))
@@ -48,32 +54,33 @@ class StaffController extends Controller
                     'job_role' => $staff->job_role,
                     'is_active' => $staff->is_active,
                     'locations' => $staff->locations->pluck('name'),
-                    'pay_types' => $staff->locations->map(fn (Location $location) => $staff->payTypeOn(today(), $location->id)?->name)->filter()->unique()->values(),
+                    'pay_types' => Gate::denies('manage-pay') ? [] : $staff->locations->map(fn (Location $location) => $staff->payTypeOn(today(), $location->id)?->name)->filter()->unique()->values(),
                     'invite_status' => $staff->inviteStatus()->value,
                 ]),
-            'locations' => Location::query()->orderBy('name')->get(['id', 'name']),
+            'locations' => $locations,
             'filters' => [
                 'search' => $filters['search'] ?? '',
                 'location' => (string) ($filters['location'] ?? ''),
                 'status' => $status,
             ],
-            'hasStaff' => Staff::query()->exists(),
+            'hasStaff' => $staff->exists(),
         ]);
     }
 
     public function create(): Response
     {
-        return Inertia::render('staff/form', [...$this->formOptions(), 'staff' => null, 'today' => today()->toDateString()]);
+        return Inertia::render('staff/form', [...$this->formOptions(User::current()), 'staff' => null, 'today' => today()->toDateString()]);
     }
 
     public function store(Request $request): RedirectResponse
     {
         $details = $this->validateDetails($request);
-        $payTypes = $this->validatePayTypes($request, $details['location_ids']);
+        // Someone who can't see pay leaves it for someone who can.
+        $payTypes = Gate::allows('manage-pay') ? $this->validatePayTypes($request, $details['location_ids']) : [];
         $pin = $this->validatePin($request);
 
         $staff = DB::transaction(function () use ($details, $payTypes, $pin) {
-            $staff = $this->staffService->add($details['staff'], $payTypes);
+            $staff = $this->staffService->add($details['staff'], $payTypes, $details['location_ids']);
 
             if ($pin !== null) {
                 $this->loginService->createPin($staff, $pin);
@@ -93,10 +100,17 @@ class StaffController extends Controller
 
     public function edit(Staff $staff): Response
     {
+        $user = User::current();
         $staff->load(['locations', 'payHistory.payType.payRates']);
 
         return Inertia::render('staff/form', [
-            ...$this->formOptions($staff),
+            ...$this->formOptions($user, $staff),
+            'can' => [
+                'edit' => Gate::allows('edit-staff', $staff),
+                'change_pay' => Gate::allows('manage-pay') && Gate::allows('manage-work-of', $staff),
+                'remove_location' => ! $user->is_owner && Gate::allows('manage-work-of', $staff),
+                'change_status' => $user->is_owner,
+            ],
             'staff' => [
                 ...$staff->only(['id', 'name', 'email', 'phone', 'job_role', 'is_active']),
                 'start_date' => $staff->start_date->toDateString(),
@@ -104,15 +118,16 @@ class StaffController extends Controller
                 'invite_status' => $staff->inviteStatus()->value,
                 'can_use_kiosk_mode' => $staff->can_use_kiosk_mode,
                 'has_kiosk_pin' => $staff->kiosk_pin_hash !== null,
-                'location_ids' => $staff->locations->pluck('id'),
-                'future_shifts' => $this->rotaService->futureShifts($staff)->map(fn (Shift $shift) => [
+                'location_ids' => $staff->locations->filter($user->canOpen(...))->pluck('id')->values(),
+                // For deactivating them, which only the owner can do.
+                'future_shifts' => ! $user->is_owner ? [] : $this->rotaService->futureShifts($staff)->map(fn (Shift $shift) => [
                     'id' => $shift->id,
                     'day' => $shift->day->toDateString(),
                     'start' => $shift->starts_at->format('H:i'),
                     'end' => $shift->ends_at->format('H:i'),
                     'location' => $shift->location->name,
                 ]),
-                'pay' => $this->describePay($staff),
+                'pay' => Gate::allows('manage-pay') ? $this->describePay($user, $staff) : [],
             ],
             'today' => today()->toDateString(),
         ]);
@@ -128,6 +143,29 @@ class StaffController extends Controller
         return to_route('staff.edit', $staff);
     }
 
+    /**
+     * For a manager whose location shares someone with a location they don't manage.
+     */
+    public function removeLocation(Staff $staff, Location $location): RedirectResponse
+    {
+        abort_unless($staff->locations->contains($location), 404);
+
+        $problem = match (true) {
+            $staff->locations->count() === 1 => "{$location->name} is their only location. Ask the owner to deactivate them.",
+            $this->rotaService->futureShifts($staff, $location)->isNotEmpty() => "There are future shifts at {$location->name}. Remove them first.",
+            default => null,
+        };
+
+        if ($problem) {
+            throw ValidationException::withMessages(['location' => $problem]);
+        }
+
+        $this->staffService->update($staff, [], array_values($staff->locations->pluck('id')->reject($location->id)->all()));
+        Inertia::flash('toast', ['type' => 'success', 'message' => "{$staff->name} no longer works at {$location->name}."]);
+
+        return to_route('staff.index');
+    }
+
     public function changePay(Request $request, Staff $staff): RedirectResponse
     {
         $startsOn = $request->validate([
@@ -135,7 +173,7 @@ class StaffController extends Controller
             'starts_on' => ['required', 'date_format:Y-m-d'],
         ], attributes: ['pay_type_id' => 'pay type'])['starts_on'];
 
-        $this->staffService->changePayType($staff, $this->validatePayType($request->input('pay_type_id'), $staff), CarbonImmutable::parse($startsOn));
+        $this->staffService->changePayType($staff, $this->validatePayType(User::current(), $request->input('pay_type_id'), $staff), CarbonImmutable::parse($startsOn));
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Pay change saved.']);
 
         return to_route('staff.edit', $staff);
@@ -197,15 +235,14 @@ class StaffController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function formOptions(?Staff $staff = null): array
+    private function formOptions(User $user, ?Staff $staff = null): array
     {
         $locationIds = $staff?->locations->pluck('id') ?? [];
         $payTypeIds = $staff?->payHistory->pluck('pay_type_id')->filter() ?? [];
 
         return [
-            'locations' => Location::query()
-                ->where('is_active', true)
-                ->orWhereIn('id', $locationIds)
+            'locations' => $user->openLocations()
+                ->where(fn (Builder $query) => $query->where('is_active', true)->orWhereIn('id', $locationIds))
                 ->with(['payTypes' => fn ($query) => $query
                     ->where(fn (Builder $query) => $query->where('is_active', true)->orWhereIn('id', $payTypeIds))
                     ->with('payRates')
@@ -214,7 +251,7 @@ class StaffController extends Controller
                 ->get()
                 ->map(fn (Location $location) => [
                     ...$location->only(['id', 'name', 'currency']),
-                    'pay_types' => $location->payTypes->map(fn (PayType $payType) => [
+                    'pay_types' => Gate::denies('manage-pay') ? [] : $location->payTypes->map(fn (PayType $payType) => [
                         ...$payType->only(['id', 'name']),
                         'rate' => $payType->rateOn(today())?->only(PayRate::AMOUNTS),
                     ]),
@@ -227,9 +264,9 @@ class StaffController extends Controller
      *
      * @return list<array{location_id: int, location: string, currency: string, works_here: bool, pay_type_id: int|null, history: list<array{id: int, pay_type: string|null, starts_on: string, is_current: bool, rate: array<string, int|null>|null}>}>
      */
-    private function describePay(Staff $staff): array
+    private function describePay(User $user, Staff $staff): array
     {
-        $locations = Location::query()
+        $locations = $user->openLocations()
             ->whereKey([...$staff->locations->pluck('id'), ...$staff->payHistory->pluck('location_id')])
             ->orderBy('name')
             ->get()
@@ -280,16 +317,21 @@ class StaffController extends Controller
             $request->merge(['email' => Str::lower($request->input('email'))]);
         }
 
+        $user = User::current();
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100'],
-            'email' => ['required', 'email', 'max:255', Rule::unique(Staff::class)->ignore($staff)],
+            // A manager adding themselves would be choosing their own pay.
+            'email' => ['required', 'email', 'max:255', Rule::unique(Staff::class)->ignore($staff), Rule::notIn($user->is_owner ? [] : [$user->email])],
             'phone' => ['nullable', 'string', 'max:30'],
             'job_role' => ['nullable', 'string', 'max:100'],
             'start_date' => ['required', 'date_format:Y-m-d'],
             'location_ids' => ['required', 'array'],
-            'location_ids.*' => ['integer', 'distinct', Rule::exists(Location::class, 'id')],
+            'location_ids.*' => ['integer', 'distinct', Rule::in($user->openLocations()->pluck('id'))],
         ], [
-            'email.unique' => 'This email is already used by another staff member.',
+            'email.not_in' => 'This is your own email. Ask the owner to add you as staff.',
+            'email.unique' => $user->is_owner
+                ? 'This email is already used by another staff member.'
+                : 'This person is already on the staff list. Ask the owner to add them to your location.',
             'location_ids.required' => 'Choose at least one location.',
         ]);
 
@@ -337,7 +379,7 @@ class StaffController extends Controller
         $payTypes = [];
 
         foreach ($locationIds as $id) {
-            $payTypes[] = $payType = $this->validatePayType($chosen[$id], field: "pay_type_ids.{$id}");
+            $payTypes[] = $payType = $this->validatePayType(User::current(), $chosen[$id], field: "pay_type_ids.{$id}");
 
             if ($payType->location_id !== $id) {
                 throw ValidationException::withMessages(["pay_type_ids.{$id}" => 'This pay type is for another location.']);
@@ -347,9 +389,9 @@ class StaffController extends Controller
         return $payTypes;
     }
 
-    private function validatePayType(mixed $id, ?Staff $staff = null, string $field = 'pay_type_id'): PayType
+    private function validatePayType(User $user, mixed $id, ?Staff $staff = null, string $field = 'pay_type_id'): PayType
     {
-        $payType = PayType::query()->whereKey($id)->first() ?? throw ValidationException::withMessages([$field => 'This pay type doesn’t exist any more.']);
+        $payType = PayType::query()->whereIn('location_id', $user->openLocations()->select('id'))->whereKey($id)->first() ?? throw ValidationException::withMessages([$field => 'This pay type doesn’t exist any more.']);
         $problem = match (true) {
             $staff && ! $staff->locations->contains('id', $payType->location_id) => 'This person doesn’t work at that location.',
             ! $payType->is_active && ! $staff?->payHistory->contains('pay_type_id', $payType->id) => 'This pay type is not active.',

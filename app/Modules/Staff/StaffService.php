@@ -9,6 +9,7 @@ use App\Models\PayRate;
 use App\Models\PayType;
 use App\Models\Staff;
 use App\Models\StaffPayType;
+use App\Models\User;
 use App\Modules\Pay\PayService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -20,16 +21,17 @@ class StaffService
     public function __construct(private PayService $payService) {}
 
     /**
-     * Someone new works at the location of each pay type they are given.
+     * Someone new works at the location of each pay type they are given, and at any where pay is chosen later.
      *
      * @param  array<string, mixed>  $details
      * @param  list<PayType>  $payTypes
+     * @param  list<int>  $locationIds
      */
-    public function add(array $details, array $payTypes): Staff
+    public function add(array $details, array $payTypes, array $locationIds = []): Staff
     {
-        return DB::transaction(function () use ($details, $payTypes) {
+        return DB::transaction(function () use ($details, $payTypes, $locationIds) {
             $staff = Staff::query()->create($details);
-            $staff->locations()->sync(array_column($payTypes, 'location_id'));
+            $staff->locations()->sync([...$locationIds, ...array_column($payTypes, 'location_id')]);
 
             foreach ($payTypes as $payType) {
                 $this->changePayType($staff, $payType, $staff->start_date);
@@ -49,6 +51,8 @@ class StaffService
     {
         DB::transaction(function () use ($staff, $details, $locationIds) {
             $oldStart = $staff->start_date;
+            // A new email must not hide that a manager's login is the same person.
+            User::query()->where('is_owner', false)->whereNull('staff_id')->where('email', $staff->email)->update(['staff_id' => $staff->id]);
             $staff->update($details);
             $changes = $staff->locations()->sync($locationIds);
 

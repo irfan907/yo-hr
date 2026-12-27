@@ -189,19 +189,19 @@ test('a photo is needed, and a double tap makes one record and one photo', funct
 });
 
 test('only people with a current PIN can use a kiosk', function () {
-    $this->actingAs(User::factory()->create());
+    $owner = User::factory()->create();
     $sam = makeStaff();
-    $this->post(route('staff.pin.store', $sam))->assertRedirect();
+    $this->actingAs($owner)->post(route('staff.pin.store', $sam))->assertRedirect();
     $old = givePin($sam);
     $new = givePin($sam);
     kiosk($old)->assertJsonValidationErrors('pin');
     kiosk($new)->assertOk();
 
-    $this->delete(route('staff.pin.destroy', $sam))->assertRedirect();
+    $this->actingAs($owner)->delete(route('staff.pin.destroy', $sam))->assertRedirect();
     kiosk($new)->assertJsonValidationErrors('pin');
 
     $last = givePin($sam);
-    $this->patch(route('staff.status', $sam), ['is_active' => false])->assertSessionHasNoErrors();
+    $this->actingAs($owner)->patch(route('staff.status', $sam), ['is_active' => false])->assertSessionHasNoErrors();
     kiosk($last)->assertJsonValidationErrors('pin');
     expect($sam->refresh()->kiosk_pin_hash)->toBeNull();
 });
@@ -228,7 +228,7 @@ test('a kiosk stops when its location closes', function () {
 });
 
 test('finalising payroll deletes that period’s photos and nothing else', function () {
-    $this->actingAs(User::factory()->create());
+    $owner = User::factory()->create();
     $sam = makeStaff();
     $pin = givePin($sam);
     makeShift($sam);
@@ -238,7 +238,7 @@ test('finalising payroll deletes that period’s photos and nothing else', funct
     $this->travelTo('2027-01-05 09:00');
     kiosk($pin, 'clock_in', ['without_shift' => '1'])->assertOk();
     [$december, $january] = AttendanceRecord::query()->orderBy('id')->get()->all();
-    $finalise = fn () => $this->post(route('pay.finalise'), ['period' => 'month', 'date' => '2026-12-01']);
+    $finalise = fn () => $this->actingAs($owner)->post(route('pay.finalise'), ['period' => 'month', 'date' => '2026-12-01']);
 
     // Not until everything in it is approved.
     $finalise()->assertSessionHasErrors('finalise');

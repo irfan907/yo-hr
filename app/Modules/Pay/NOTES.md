@@ -6,6 +6,8 @@ Works out counted hours, weekly overtime and gross pay, separately for each loca
 
 Someone who works at two locations has two payrolls. Their hours, overtime, contracted hours and salary at one never affect the other.
 
+“The owner” below also means a manager of that location with "Can manage pay", but not for their own overtime or part-month salary.
+
 ## Counted hours
 
 - An early start counts only if the owner says so. Until then, hours start at the planned start.

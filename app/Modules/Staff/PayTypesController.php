@@ -8,6 +8,7 @@ use App\Models\Location;
 use App\Models\PaidBreakRule;
 use App\Models\PayRate;
 use App\Models\PayType;
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -47,11 +48,13 @@ class PayTypesController extends Controller
                         'starts_on' => $rule->starts_on->toDateString(),
                         'paid_break_minutes' => $rule->paid_break_minutes,
                     ]),
+                    'is_own' => $payType->staffLines()->where('staff_id', User::current()->ownStaffId() ?? 0)->exists(),
                     'used_by' => $this->staffService->namesUsing($payType),
                 ]),
             // To copy from, unless this location already has one with that name.
             'elsewhere' => PayType::query()
                 ->whereNot('location_id', $location->id)
+                ->whereIn('location_id', User::current()->openLocations()->select('id'))
                 ->where('is_active', true)
                 ->whereNotIn('name', $location->payTypes()->select('name'))
                 ->with(['location', 'payRates'])
@@ -88,7 +91,11 @@ class PayTypesController extends Controller
     public function copy(Request $request, Location $location): RedirectResponse
     {
         $id = $request->validate(['pay_type_id' => ['required', 'integer']], attributes: ['pay_type_id' => 'pay type'])['pay_type_id'];
-        $original = PayType::query()->with(['payRates', 'paidBreakRules'])->whereKey($id)->firstOrFail();
+        $original = PayType::query()
+            ->whereIn('location_id', User::current()->openLocations()->select('id'))
+            ->with(['payRates', 'paidBreakRules'])
+            ->whereKey($id)
+            ->firstOrFail();
         $problem = match (true) {
             $location->payTypes()->where('name', $original->name)->exists() => 'This location already has a pay type with this name.',
             $original->payRates->isEmpty() => 'This pay type has no amounts to copy.',
@@ -111,6 +118,8 @@ class PayTypesController extends Controller
 
     public function update(Request $request, Location $location, PayType $payType): RedirectResponse
     {
+        // Changing what it pays would change a manager's own pay.
+        abort_if($payType->staffLines()->where('staff_id', User::current()->ownStaffId() ?? 0)->exists(), 403, 'You are on this pay type yourself. Ask the owner to change it.');
         $validated = $this->validatePayType($request, $location, $payType);
 
         if ($validated['kind'] !== $payType->kind->value && $payType->staffLines()->exists()) {

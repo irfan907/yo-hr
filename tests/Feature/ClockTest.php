@@ -133,15 +133,15 @@ test('an owner session cannot clock in', function () {
 test('a test copy can pretend another time and place', function () {
     config(['app.test_tools' => true]);
     makeShift($this->sam, '2027-01-05 09:00', '2027-01-05 17:00');
-    $this->actingAs(User::factory()->create());
+    $this->actingAs($owner = User::factory()->create());
 
     $this->put(route('test-tools.time'), ['time' => '2027-01-05T08:55'])->assertRedirect();
     $this->put(route('test-tools.place'), ['place' => (string) $this->location->id])->assertRedirect();
     clock('clock-in', $this->sam, 9000)->assertOk()->assertJsonPath('record.clocked_in', '08:55');
 
-    $this->put(route('test-tools.place'), ['place' => 'far_away']);
+    $this->actingAs($owner)->put(route('test-tools.place'), ['place' => 'far_away']);
     clock('clock-out', $this->sam)->assertJsonValidationErrorFor('too_far');
-    $this->put(route('test-tools.time'), ['time' => null]);
+    $this->actingAs($owner)->put(route('test-tools.time'), ['time' => null]);
     expect(TestTools::isPretendingTime())->toBeFalse()->and(now()->toDateString())->toBe('2026-12-29');
 });
 

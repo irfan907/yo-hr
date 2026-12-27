@@ -114,7 +114,7 @@ class AttendanceService
             ->get()
             ->toBase()
             ->map(fn (StaffRequest $request) => [
-                ...$request->only(['id', 'time', 'message']),
+                ...$request->only(['id', 'staff_id', 'time', 'message']),
                 'type' => $request->type->label(),
                 'sets_time' => $request->type->setsTime(),
                 'staff' => $request->staff->name,
@@ -433,6 +433,7 @@ class AttendanceService
             'shift_id' => $record->shift_id,
             'day' => $record->day->toDateString(),
             'sort_time' => $record->clocked_in_at->utc()->toDateTimeString(),
+            'staff_id' => $record->staff_id,
             'staff' => $record->staff->name,
             'location' => $record->location->name,
             'planned' => $this->describePlanned($record->shift),
@@ -464,6 +465,7 @@ class AttendanceService
             'shift_id' => $shift->id,
             'day' => $shift->day->toDateString(),
             'sort_time' => $shift->starts_at->utc()->toDateTimeString(),
+            'staff_id' => $shift->staff_id,
             'staff' => $shift->staff->name,
             'location' => $shift->location->name,
             'planned' => $this->describePlanned($shift),

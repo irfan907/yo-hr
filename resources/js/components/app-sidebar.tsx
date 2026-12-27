@@ -9,6 +9,7 @@ import {
     Settings,
     SlidersHorizontal,
     Sun,
+    UserCog,
     Users,
     Wallet,
 } from 'lucide-react';
@@ -27,27 +28,33 @@ import {
 } from '@/components/ui/sidebar';
 import { index as attendance, today } from '@/routes/attendance';
 import { home } from '@/routes';
-import { edit } from '@/routes/business-settings';
+import { edit as editBusiness } from '@/routes/business-settings';
 import {
     edit as editLocation,
     history,
     index as locations,
 } from '@/routes/locations';
+import { index as managers } from '@/routes/managers';
 import { index as pay } from '@/routes/pay';
 import { index as payTypes } from '@/routes/pay-types';
+import { edit as editProfile } from '@/routes/profile';
 import { index as rota } from '@/routes/rota';
 import { index as staff } from '@/routes/staff';
 import { edit as testTools } from '@/routes/test-tools';
 import type { NavItem } from '@/types';
 
 /** What a location has of its own. */
-function locationItems(id: number): NavItem[] {
+function locationItems(id: number, canManagePay: boolean): NavItem[] {
     return [
         { title: 'Today', href: today(id), icon: Sun },
         { title: 'Rota', href: rota(id), icon: CalendarDays },
         { title: 'Attendance', href: attendance(id), icon: ClipboardCheck },
-        { title: 'Hours and pay', href: pay(id), icon: Wallet },
-        { title: 'Pay types', href: payTypes(id), icon: Banknote },
+        ...(canManagePay
+            ? [
+                  { title: 'Hours and pay', href: pay(id), icon: Wallet },
+                  { title: 'Pay types', href: payTypes(id), icon: Banknote },
+              ]
+            : []),
         { title: 'History', href: history(id), icon: History },
         {
             title: 'Location settings',
@@ -57,8 +64,11 @@ function locationItems(id: number): NavItem[] {
     ];
 }
 
+const staffItem: NavItem = { title: 'Staff', href: staff(), icon: Users };
+
 const businessItems: NavItem[] = [
-    { title: 'Staff', href: staff(), icon: Users },
+    staffItem,
+    { title: 'Managers', href: managers(), icon: UserCog },
     { title: 'Locations', href: locations(), icon: MapPin },
 ];
 
@@ -70,7 +80,8 @@ const testToolsItem: NavItem = {
 
 export function AppSidebar() {
     const { props, url } = usePage();
-    const { hasTestTools, location, locationChoices } = props;
+    const { auth, hasTestTools, location, locationChoices } = props;
+    const isOwner = auth.user?.is_owner ?? false;
     const hasOneLocation = locationChoices.length === 1;
     // With only one there is nothing to choose, so it is always open.
     const openLocation =
@@ -80,7 +91,7 @@ export function AppSidebar() {
         !(hasOneLocation && openLocation?.id === locationChoices[0].id);
     const settingsItem: NavItem = {
         title: 'Settings',
-        href: edit(),
+        href: isOwner ? editBusiness() : editProfile(),
         icon: Settings,
         // Its Profile and Password tabs have their own addresses.
         isActive: url.startsWith('/admin/settings/'),
@@ -107,9 +118,18 @@ export function AppSidebar() {
 
             <SidebarContent>
                 {openLocation && (
-                    <NavMain items={locationItems(openLocation.id)} />
+                    <NavMain
+                        items={locationItems(
+                            openLocation.id,
+                            auth.can_manage_pay,
+                        )}
+                    />
                 )}
-                <NavMain label="Whole business" items={businessItems} />
+                {isOwner ? (
+                    <NavMain label="Whole business" items={businessItems} />
+                ) : (
+                    <NavMain items={[staffItem]} />
+                )}
             </SidebarContent>
 
             <SidebarFooter>

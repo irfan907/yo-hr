@@ -2,18 +2,27 @@
 
 ## What it does
 
-The owner signs in to the admin panel and sets the brand, the work locations and each location's own settings.
+The owner signs in to the admin panel and sets the brand, the work locations and who manages them. Each location has its own settings.
 
 ## How it works
 
-1. `php artisan owner:create` creates the only owner login. There is no public sign-up.
+1. `php artisan owner:create` creates the only owner login. The owner adds managers. There is no public sign-up.
 2. One `business_settings` row holds what is the same everywhere: the brand. Until it is saved, `BusinessSetting::current()` returns the starting values. `php artisan db:seed` saves them on a new copy, and never changes settings that are already saved.
 3. The brand name and logo are shared with every admin page, including login, by `HandleInertiaRequests`.
 4. The sun or moon button at the top right of every admin page switches between light, dark and same as the device. The choice is kept in that browser, not in the database.
 5. Every admin page, including login, is under `/admin`, and `/` goes there. Pages staff open from an email are outside it, because the staff app reads the invite link.
 6. Each location is managed on its own, under `/admin/locations/{location}`: Today, Rota, Attendance, Hours and pay, Pay types, History and Location settings. The address says which one, so two tabs can have different locations open.
-7. After login, `/admin` opens the only active location, or asks which one when there are several. The menu's switcher changes location, and is hidden with only one.
-8. The menu has the open location's pages first, then Whole business (Staff and Locations), with Settings at the bottom.
+7. After login, `/admin` opens the only active location someone can open, or asks which one when there are several. The menu's switcher changes location, and is hidden with only one.
+8. The menu has the open location's pages first, then Whole business (Staff, Managers and Locations), with Settings at the bottom. A manager sees only Staff there, and only their own profile in Settings.
+
+## Managers
+
+- A manager is an admin login the owner adds on the Managers page, with one or more locations. They get an email to choose a password. The invite works once and expires after 7 days.
+- They run their locations like the owner does: rota, attendance, requests, settings and history. Any other location, or an inactive one, is "not found".
+- "Can manage pay" adds Hours and pay, Pay types and changing people's pay. Without it, no pay is shown or sent to the page.
+- Only the owner can change the brand, add or deactivate locations, add managers, and deactivate or reactivate staff.
+- Nobody but the owner can change their own hours or pay. A manager who also works shifts is linked to their staff record, by the owner or by having the same email. Automatic approval still applies to them.
+- Taking away every location ends their access straight away. The login stays, so the change log still has their name.
 
 ## Rules
 
@@ -31,17 +40,19 @@ The owner signs in to the admin panel and sets the brand, the work locations and
 
 - BusinessSettingsController.php: the brand screen
 - LocationsController.php: the locations screen, choosing one after login, and each location's settings and history
+- ManagersController.php, ManagerService.php: the Managers page, and the page an invite opens
 - BackupService.php: backs up and restores, used by the commands in app/Console/Commands
 - TestTools.php, TestToolsController.php: pretend another time or place on a test copy
-- Models: BusinessSetting, Location
+- Models: BusinessSetting, Location, and User for admin logins
+- What each login can do: `configureAccess()` in app/Providers/AppServiceProvider.php, used in routes/web.php
 - Currency list: app/Enums/Currency.php
-- Pages: resources/js/pages/business (settings, locations, choose-location, location-settings, location-history)
+- Pages: resources/js/pages/business (settings, managers, locations, choose-location, location-settings, location-history)
 - Menu: resources/js/components/app-sidebar.tsx and location-switcher.tsx
 - Shared card layouts: section-card.tsx and summary-cards.tsx in resources/js/components
 - Light and dark switch: resources/js/components/appearance-menu.tsx
-- Owner's own email and password: app/Http/Controllers/Settings (from the starter kit)
+- Someone's own admin email and password: app/Http/Controllers/Settings (from the starter kit)
 - Owner creation: routes/console.php
-- Tests: tests/Feature/BusinessTest.php, tests/Feature/BackupTest.php, tests/Feature/Auth, tests/Feature/Settings
+- Tests: tests/Feature/BusinessTest.php, tests/Feature/ManagerTest.php, tests/Feature/BackupTest.php, tests/Feature/Auth, tests/Feature/Settings
 
 ## Works with
 
@@ -68,6 +79,8 @@ The owner signs in to the admin panel and sets the brand, the work locations and
 
 ## Decisions
 
+- Hiding a button is only for looks. The gates on the routes, and checks in the controllers, are what refuse.
+- A new admin route must go in the owner group, the staff group or the location group in routes/web.php, so it gets the right check.
 - A shift, record, photo or request opened under another location's address is not found.
 - `BusinessSetting::current()` is read once in each request or job (a scoped binding in AppServiceProvider), and again after it is saved.
 - Only two-decimal currencies are offered, because money is stored in hundredths.

@@ -1,8 +1,6 @@
 import { Head } from '@inertiajs/react';
+import { CopyLink } from '@/components/copy-link';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { useClipboard } from '@/hooks/use-clipboard';
 
 export default function StaffInvite({
     isValid,
@@ -11,8 +9,6 @@ export default function StaffInvite({
     isValid: boolean;
     inviteLink: string;
 }) {
-    const [copied, copy] = useClipboard();
-
     if (!isValid) {
         return (
             <>
@@ -36,25 +32,10 @@ export default function StaffInvite({
                         Open the staff app
                     </a>
                 </Button>
-                <div className="grid gap-2">
-                    <Label htmlFor="link">
-                        Or paste this link into the staff app
-                    </Label>
-                    <div className="flex gap-2">
-                        <Input
-                            id="link"
-                            value={inviteLink}
-                            readOnly
-                            onFocus={(event) => event.target.select()}
-                        />
-                        <Button
-                            variant="outline"
-                            onClick={() => void copy(inviteLink)}
-                        >
-                            {copied ? 'Copied' : 'Copy'}
-                        </Button>
-                    </div>
-                </div>
+                <CopyLink
+                    label="Or paste this link into the staff app"
+                    link={inviteLink}
+                />
             </div>
         </>
     );

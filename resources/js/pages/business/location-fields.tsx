@@ -313,7 +313,7 @@ export default function LocationFields({
                     onChoose={(place) => {
                         setLatitude(Number(place.lat).toFixed(6));
                         setLongitude(Number(place.lon).toFixed(6));
-                        // Never replace an address the owner typed.
+                        // Never replace an address someone typed.
                         setAddress(
                             (typed) =>
                                 typed || place.display_name.slice(0, 255),

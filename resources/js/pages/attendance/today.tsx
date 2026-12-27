@@ -1,4 +1,4 @@
-import { Head, Link, usePoll } from '@inertiajs/react';
+import { Head, Link, usePage, usePoll } from '@inertiajs/react';
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -55,7 +55,7 @@ function describe(group: Group, row: AttendanceRow): string {
 const taskRow =
     'flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/50';
 
-/** A list of things waiting for the owner. */
+/** A list of things waiting for an answer or a check. */
 function TaskCard({
     id,
     title,
@@ -93,23 +93,25 @@ function TaskText({
     children: ReactNode;
 }) {
     return (
-        <>
-            <span className="min-w-0 flex-1">
-                <span className="flex justify-between gap-4">
-                    <span className="font-medium">{staff}</span>
-                    <span className="shrink-0 text-muted-foreground">
-                        {formatShortDay(day)}
-                    </span>
+        <span className="min-w-0 flex-1">
+            <span className="flex justify-between gap-4">
+                <span className="font-medium">{staff}</span>
+                <span className="shrink-0 text-muted-foreground">
+                    {formatShortDay(day)}
                 </span>
-                <span className="block text-muted-foreground">{children}</span>
             </span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-        </>
+            <span className="block text-muted-foreground">{children}</span>
+        </span>
     );
+}
+
+function TaskArrow() {
+    return <ChevronRight className="size-4 shrink-0 text-muted-foreground" />;
 }
 
 export default function Today({ now, day, groups, requests, toCheck }: Props) {
     const location = useCurrentLocation();
+    const { auth } = usePage().props;
     const [answering, setAnswering] = useState<OpenRequest | null>(null);
     usePoll(30_000);
 
@@ -191,22 +193,37 @@ export default function Today({ now, day, groups, requests, toCheck }: Props) {
                             >
                                 {requests.map((request) => (
                                     <li key={request.id}>
-                                        <button
-                                            type="button"
-                                            onClick={() =>
-                                                setAnswering(request)
-                                            }
-                                            className={taskRow}
-                                        >
-                                            <TaskText
-                                                staff={request.staff}
-                                                day={request.day}
+                                        {request.staff_id ===
+                                        auth.own_staff_id ? (
+                                            <div className="flex px-4 py-3">
+                                                <TaskText
+                                                    staff={request.staff}
+                                                    day={request.day}
+                                                >
+                                                    {request.type}. This is your
+                                                    own request, so the owner
+                                                    answers it.
+                                                </TaskText>
+                                            </div>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setAnswering(request)
+                                                }
+                                                className={taskRow}
                                             >
-                                                {request.type}
-                                                {request.message &&
-                                                    `: ${request.message}`}
-                                            </TaskText>
-                                        </button>
+                                                <TaskText
+                                                    staff={request.staff}
+                                                    day={request.day}
+                                                >
+                                                    {request.type}
+                                                    {request.message &&
+                                                        `: ${request.message}`}
+                                                </TaskText>
+                                                <TaskArrow />
+                                            </button>
+                                        )}
                                     </li>
                                 ))}
                             </TaskCard>
@@ -235,6 +252,7 @@ export default function Today({ now, day, groups, requests, toCheck }: Props) {
                                                     .join(' · ') ||
                                                     row.status?.label}
                                             </TaskText>
+                                            <TaskArrow />
                                         </Link>
                                     </li>
                                 ))}
