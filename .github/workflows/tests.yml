@@ -1,9 +1,10 @@
 name: tests
 
 on:
-  push:
-    branches:
-      - main
+  # Paused for now. Uncomment to test every push to main again.
+  # push:
+  #   branches:
+  #     - main
   pull_request:
 
 permissions:
