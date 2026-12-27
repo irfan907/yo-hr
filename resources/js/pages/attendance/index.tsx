@@ -15,10 +15,12 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { useCurrentLocation } from '@/hooks/use-current-location';
 import { formatMinutes, formatShortDay, formatTimes } from '@/lib/format';
 import { index } from '@/routes/attendance';
 import { index as pay } from '@/routes/pay';
 import { create, show as showRecord } from '@/routes/records';
+import type { CurrentLocation } from '@/types';
 
 type Label = { value: string; label: string };
 
@@ -52,9 +54,8 @@ export type AttendanceRow = {
 
 type Props = {
     period: Period;
-    filters: { staff: number | null; location: number | null; show: string };
+    filters: { staff: number | null; show: string };
     staff: { id: number; name: string }[];
-    locations: { id: number; name: string }[];
     records: AttendanceRow[];
 };
 
@@ -85,13 +86,8 @@ function Filter({
     );
 }
 
-export default function Attendance({
-    period,
-    filters,
-    staff,
-    locations,
-    records,
-}: Props) {
+export default function Attendance({ period, filters, staff, records }: Props) {
+    const location = useCurrentLocation();
     const [selected, setSelected] = useState<number[]>([]);
     const selectable = records.filter(
         ({ id, status }) =>
@@ -116,7 +112,7 @@ export default function Attendance({
 
     const current = { period: period.type, date: period.from, ...filters };
     const urlFor = (changes: Record<string, string | null>) =>
-        index({
+        index(location.id, {
             query: Object.fromEntries(
                 Object.entries({ ...current, ...changes }).map(
                     ([key, value]) => [key, value ?? undefined],
@@ -139,7 +135,9 @@ export default function Attendance({
                     />
                     <div className="flex flex-wrap gap-2">
                         <Button variant="outline" asChild>
-                            <Link href={create()}>Add a missing record</Link>
+                            <Link href={create(location.id)}>
+                                Add a missing record
+                            </Link>
                         </Button>
                         <Button variant="outline" asChild>
                             <Link
@@ -188,22 +186,6 @@ export default function Attendance({
                             }
                         />
                         <Filter
-                            label="Location"
-                            value={String(filters.location ?? 'all')}
-                            options={[
-                                ['all', 'All locations'],
-                                ...locations.map(
-                                    ({ id, name }): [string, string] => [
-                                        String(id),
-                                        name,
-                                    ],
-                                ),
-                            ]}
-                            onChange={(value) =>
-                                change({ location: orAll(value) })
-                            }
-                        />
-                        <Filter
                             label="Show"
                             value={filters.show}
                             options={[
@@ -248,7 +230,11 @@ export default function Attendance({
                             size="sm"
                             disabled={!chosen.some((row) => row.can_approve)}
                             onClick={() =>
-                                act(RecordsController.approveMany().url, chosen)
+                                act(
+                                    RecordsController.approveMany(location.id)
+                                        .url,
+                                    chosen,
+                                )
                             }
                         >
                             Approve
@@ -260,8 +246,9 @@ export default function Attendance({
                                     variant="outline"
                                     onClick={() =>
                                         act(
-                                            RecordsController.answerEarlyStarts()
-                                                .url,
+                                            RecordsController.answerEarlyStarts(
+                                                location.id,
+                                            ).url,
                                             earlyStarts,
                                             { counts: true },
                                         )
@@ -274,8 +261,9 @@ export default function Attendance({
                                     variant="outline"
                                     onClick={() =>
                                         act(
-                                            RecordsController.answerEarlyStarts()
-                                                .url,
+                                            RecordsController.answerEarlyStarts(
+                                                location.id,
+                                            ).url,
                                             earlyStarts,
                                             { counts: false },
                                         )
@@ -296,9 +284,7 @@ export default function Attendance({
 
                 {records.length === 0 ? (
                     <p className="rounded-xl border border-dashed p-8 text-center font-medium">
-                        {filters.staff ||
-                        filters.location ||
-                        filters.show !== 'all'
+                        {filters.staff || filters.show !== 'all'
                             ? 'No records match'
                             : `No attendance this ${period.type}`}
                     </p>
@@ -382,8 +368,12 @@ export default function Attendance({
                                             <Link
                                                 href={
                                                     record.id
-                                                        ? showRecord(record.id)
-                                                        : create({
+                                                        ? showRecord({
+                                                              location:
+                                                                  location.id,
+                                                              record: record.id,
+                                                          })
+                                                        : create(location.id, {
                                                               query: {
                                                                   shift: record.shift_id,
                                                               },
@@ -393,9 +383,6 @@ export default function Attendance({
                                             >
                                                 {record.staff}
                                             </Link>
-                                            <span className="block text-muted-foreground">
-                                                {record.location}
-                                            </span>
                                         </td>
                                         <td className="whitespace-nowrap">
                                             {record.planned
@@ -479,6 +466,6 @@ export default function Attendance({
     );
 }
 
-Attendance.layout = {
-    breadcrumbs: [{ title: 'Attendance', href: index() }],
-};
+Attendance.layout = ({ location }: { location: CurrentLocation }) => ({
+    breadcrumbs: [{ title: 'Attendance', href: index(location.id) }],
+});

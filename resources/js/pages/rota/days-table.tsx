@@ -17,7 +17,6 @@ export default function DaysTable({
     rows,
     shifts,
     today,
-    locationNames,
     onOpen,
     onAdd,
     onRemoveOff,
@@ -27,8 +26,6 @@ export default function DaysTable({
     rows: DaysRow[];
     shifts: Shift[];
     today: string;
-    /** Empty when only one location is shown. */
-    locationNames: Map<number, string>;
     onOpen: (shift: Shift) => void;
     onAdd: (person: Person, day: string) => void;
     onRemoveOff: (person: Person, day: string) => void;
@@ -98,9 +95,6 @@ export default function DaysTable({
                                                 <ShiftButton
                                                     key={shift.id}
                                                     shift={shift}
-                                                    location={locationNames.get(
-                                                        shift.location_id,
-                                                    )}
                                                     onClick={() =>
                                                         onOpen(shift)
                                                     }

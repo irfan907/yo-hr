@@ -20,25 +20,24 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { useCurrentLocation } from '@/hooks/use-current-location';
 import { formatShortDay } from '@/lib/format';
-import type { Location, Person, Shift } from '@/pages/rota/index';
+import type { Person, Shift } from '@/pages/rota/index';
 
 export type ShiftDraft = Partial<Shift> & { day: string };
 
 export default function ShiftDialog({
     draft,
     staff,
-    locations,
     onClose,
 }: {
     draft: ShiftDraft;
     staff: Person[];
-    locations: Location[];
     onClose: () => void;
 }) {
+    const location = useCurrentLocation();
     const form = useForm({
         staff_id: String(draft.staff_id ?? ''),
-        location_id: String(draft.location_id ?? ''),
         day: draft.day,
         start: draft.start ?? '',
         end: draft.end ?? '',
@@ -50,9 +49,6 @@ export default function ShiftDialog({
     const errors: Partial<Record<string, string>> = form.errors;
 
     const person = staff.find(({ id }) => String(id) === data.staff_id);
-    const personLocations = locations.filter(({ id }) =>
-        person?.location_ids.includes(id),
-    );
     const finishesNextDay =
         data.start !== '' && data.end !== '' && data.end < data.start;
 
@@ -64,44 +60,40 @@ export default function ShiftDialog({
         form.clearErrors();
     };
 
-    const choosePerson = (staffId: string) => {
-        const locationIds =
-            staff.find(({ id }) => String(id) === staffId)?.location_ids ?? [];
-        const keepsLocation = locationIds.includes(Number(data.location_id));
-
-        change({
-            staff_id: staffId,
-            location_id: keepsLocation
-                ? data.location_id
-                : locationIds.length === 1
-                  ? String(locationIds[0])
-                  : '',
-        });
-    };
-
     const save = (allowOverlap: boolean) => {
         form.transform((values) => ({
             ...values,
             allow_overlap: allowOverlap,
         }));
         form.submit(
-            draft.id ? RotaController.update(draft.id) : RotaController.store(),
+            draft.id
+                ? RotaController.update({
+                      location: location.id,
+                      shift: draft.id,
+                  })
+                : RotaController.store(location.id),
             { preserveScroll: true, onSuccess: onClose },
         );
     };
 
     const remove = () => {
         if (draft.id) {
-            router.delete(RotaController.destroy(draft.id).url, {
-                preserveScroll: true,
-                onSuccess: onClose,
-            });
+            router.delete(
+                RotaController.destroy({
+                    location: location.id,
+                    shift: draft.id,
+                }).url,
+                {
+                    preserveScroll: true,
+                    onSuccess: onClose,
+                },
+            );
         }
     };
 
     const markOff = () => {
         router.put(
-            RotaController.updateOff().url,
+            RotaController.updateOff(location.id).url,
             { staff_id: data.staff_id, day: data.day, is_off: true },
             {
                 preserveScroll: true,
@@ -122,7 +114,7 @@ export default function ShiftDialog({
                     <DialogDescription>
                         {person
                             ? `${person.name}, ${formatShortDay(data.day)}`
-                            : 'Choose who works, where and when'}
+                            : 'Choose who works and when'}
                     </DialogDescription>
                 </DialogHeader>
 
@@ -145,56 +137,26 @@ export default function ShiftDialog({
                         </Alert>
                     )}
                     <fieldset disabled={isLocked} className="contents">
-                        <div className="grid gap-6 sm:grid-cols-2">
-                            <div className="grid content-start gap-2">
-                                <Label htmlFor="staff_id">Person</Label>
-                                <Select
-                                    value={data.staff_id}
-                                    onValueChange={choosePerson}
-                                    disabled={isLocked}
-                                >
-                                    <SelectTrigger
-                                        id="staff_id"
-                                        className="w-full"
-                                    >
-                                        <SelectValue placeholder="Choose" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {staff
-                                            .filter(
-                                                ({ id, is_active }) =>
-                                                    is_active ||
-                                                    id === draft.staff_id,
-                                            )
-                                            .map(({ id, name }) => (
-                                                <SelectItem
-                                                    key={id}
-                                                    value={String(id)}
-                                                >
-                                                    {name}
-                                                </SelectItem>
-                                            ))}
-                                    </SelectContent>
-                                </Select>
-                                <InputError message={errors.staff_id} />
-                            </div>
-                            <div className="grid content-start gap-2">
-                                <Label htmlFor="location_id">Location</Label>
-                                <Select
-                                    value={data.location_id}
-                                    onValueChange={(location_id) =>
-                                        change({ location_id })
-                                    }
-                                    disabled={!person || isLocked}
-                                >
-                                    <SelectTrigger
-                                        id="location_id"
-                                        className="w-full"
-                                    >
-                                        <SelectValue placeholder="Choose" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {personLocations.map(({ id, name }) => (
+                        <div className="grid gap-2">
+                            <Label htmlFor="staff_id">Person</Label>
+                            <Select
+                                value={data.staff_id}
+                                onValueChange={(staff_id) =>
+                                    change({ staff_id })
+                                }
+                                disabled={isLocked}
+                            >
+                                <SelectTrigger id="staff_id" className="w-full">
+                                    <SelectValue placeholder="Choose" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {staff
+                                        .filter(
+                                            ({ id, can_work_here }) =>
+                                                can_work_here ||
+                                                id === draft.staff_id,
+                                        )
+                                        .map(({ id, name }) => (
                                             <SelectItem
                                                 key={id}
                                                 value={String(id)}
@@ -202,12 +164,10 @@ export default function ShiftDialog({
                                                 {name}
                                             </SelectItem>
                                         ))}
-                                    </SelectContent>
-                                </Select>
-                                <InputError message={errors.location_id} />
-                            </div>
+                                </SelectContent>
+                            </Select>
+                            <InputError message={errors.staff_id} />
                         </div>
-
                         <div className="grid gap-2">
                             <Label htmlFor="day">Day</Label>
                             <Input

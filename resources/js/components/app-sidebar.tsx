@@ -4,13 +4,16 @@ import {
     CalendarDays,
     ClipboardCheck,
     FlaskConical,
+    History,
     MapPin,
     Settings,
+    SlidersHorizontal,
     Sun,
     Users,
     Wallet,
 } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
+import { LocationSwitcher } from '@/components/location-switcher';
 import { NavMain } from '@/components/nav-main';
 import { NavUser } from '@/components/nav-user';
 import {
@@ -22,10 +25,14 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import { index as attendance } from '@/routes/attendance';
+import { index as attendance, today } from '@/routes/attendance';
 import { home } from '@/routes';
 import { edit } from '@/routes/business-settings';
-import { index as locations } from '@/routes/locations';
+import {
+    edit as editLocation,
+    history,
+    index as locations,
+} from '@/routes/locations';
 import { index as pay } from '@/routes/pay';
 import { index as payTypes } from '@/routes/pay-types';
 import { index as rota } from '@/routes/rota';
@@ -33,14 +40,23 @@ import { index as staff } from '@/routes/staff';
 import { edit as testTools } from '@/routes/test-tools';
 import type { NavItem } from '@/types';
 
-const dailyItems: NavItem[] = [
-    { title: 'Today', href: home(), icon: Sun },
-    { title: 'Rota', href: rota(), icon: CalendarDays },
-    { title: 'Attendance', href: attendance(), icon: ClipboardCheck },
-    { title: 'Hours and pay', href: pay(), icon: Wallet },
-];
+/** What a location has of its own. */
+function locationItems(id: number): NavItem[] {
+    return [
+        { title: 'Today', href: today(id), icon: Sun },
+        { title: 'Rota', href: rota(id), icon: CalendarDays },
+        { title: 'Attendance', href: attendance(id), icon: ClipboardCheck },
+        { title: 'History', href: history(id), icon: History },
+        {
+            title: 'Location settings',
+            href: editLocation(id),
+            icon: SlidersHorizontal,
+        },
+    ];
+}
 
-const setupItems: NavItem[] = [
+const businessItems: NavItem[] = [
+    { title: 'Hours and pay', href: pay(), icon: Wallet },
     { title: 'Staff', href: staff(), icon: Users },
     { title: 'Locations', href: locations(), icon: MapPin },
     { title: 'Pay types', href: payTypes(), icon: Banknote },
@@ -54,7 +70,14 @@ const testToolsItem: NavItem = {
 
 export function AppSidebar() {
     const { props, url } = usePage();
-    const { hasTestTools } = props;
+    const { hasTestTools, location, locationChoices } = props;
+    const hasOneLocation = locationChoices.length === 1;
+    // With only one there is nothing to choose, so it is always open.
+    const openLocation =
+        location ?? (hasOneLocation ? locationChoices[0] : null);
+    const canSwitch =
+        locationChoices.length > 0 &&
+        !(hasOneLocation && openLocation?.id === locationChoices[0].id);
     const settingsItem: NavItem = {
         title: 'Settings',
         href: edit(),
@@ -74,12 +97,19 @@ export function AppSidebar() {
                             </Link>
                         </SidebarMenuButton>
                     </SidebarMenuItem>
+                    {canSwitch && (
+                        <SidebarMenuItem>
+                            <LocationSwitcher />
+                        </SidebarMenuItem>
+                    )}
                 </SidebarMenu>
             </SidebarHeader>
 
             <SidebarContent>
-                <NavMain items={dailyItems} />
-                <NavMain label="Set up" items={setupItems} />
+                {openLocation && (
+                    <NavMain items={locationItems(openLocation.id)} />
+                )}
+                <NavMain label="Whole business" items={businessItems} />
             </SidebarContent>
 
             <SidebarFooter>

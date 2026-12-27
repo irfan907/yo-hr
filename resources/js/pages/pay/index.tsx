@@ -75,7 +75,12 @@ type Props = {
     rows: Row[];
     overtime: OvertimeWeek[];
     part_months: PartMonth[];
-    warnings: { staff: string; message: string; record_id: number | null }[];
+    warnings: {
+        staff: string;
+        message: string;
+        record_id: number | null;
+        location_id: number | null;
+    }[];
     total_pence: number;
     has_ended: boolean;
     finalised_on: string | null;
@@ -345,16 +350,19 @@ export default function Pay({
                                         <span className="flex-1">
                                             {warning.message}
                                         </span>
-                                        {warning.record_id && (
-                                            <Link
-                                                href={showRecord(
-                                                    warning.record_id,
-                                                )}
-                                                className="underline underline-offset-4"
-                                            >
-                                                Open
-                                            </Link>
-                                        )}
+                                        {warning.record_id &&
+                                            warning.location_id && (
+                                                <Link
+                                                    href={showRecord({
+                                                        location:
+                                                            warning.location_id,
+                                                        record: warning.record_id,
+                                                    })}
+                                                    className="underline underline-offset-4"
+                                                >
+                                                    Open
+                                                </Link>
+                                            )}
                                     </li>
                                 ))}
                             </ul>

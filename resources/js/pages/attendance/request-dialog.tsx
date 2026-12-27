@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useCurrentLocation } from '@/hooks/use-current-location';
 import { formatShortDay, formatTimes } from '@/lib/format';
 import type { AttendanceRow } from '@/pages/attendance/index';
 
@@ -34,6 +35,7 @@ export default function RequestDialog({
     request: OpenRequest;
     onClose: () => void;
 }) {
+    const location = useCurrentLocation();
     const form = useForm({ time: request.time ?? '', note: '' });
     const { data, processing } = form;
     // "request" is about the whole request, not one of the fields.
@@ -46,10 +48,16 @@ export default function RequestDialog({
             time: values.time || null,
             decision,
         }));
-        form.submit(RequestsController.update(request.id), {
-            preserveScroll: true,
-            onSuccess: onClose,
-        });
+        form.submit(
+            RequestsController.update({
+                location: location.id,
+                staffRequest: request.id,
+            }),
+            {
+                preserveScroll: true,
+                onSuccess: onClose,
+            },
+        );
     };
 
     return (
@@ -93,7 +101,11 @@ export default function RequestDialog({
                         <dt className="text-muted-foreground">Recorded</dt>
                         <dd>
                             {record?.clocked_in
-                                ? `${formatTimes(record.clocked_in, record.clocked_out, record.ends_next_day)}, ${record.location}`
+                                ? formatTimes(
+                                      record.clocked_in,
+                                      record.clocked_out,
+                                      record.ends_next_day,
+                                  )
                                 : 'Nothing yet'}
                         </dd>
                         {!request.sets_time && request.time && (

@@ -7,7 +7,6 @@ import {
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { useCurrentUrl } from '@/hooks/use-current-url';
-import { toUrl } from '@/lib/utils';
 import type { NavItem } from '@/types';
 
 export function NavMain({
@@ -20,11 +19,9 @@ export function NavMain({
     className?: string;
 }) {
     const { isCurrentOrParentUrl } = useCurrentUrl();
-    // Hours and pay is inside Attendance's address, so only the closest match is active.
-    const closest = items
-        .filter((item) => isCurrentOrParentUrl(item.href))
-        .sort((a, b) => toUrl(b.href).length - toUrl(a.href).length)[0];
-    const active = items.find((item) => item.isActive) ?? closest;
+    const active = items.find(
+        (item) => item.isActive || isCurrentOrParentUrl(item.href),
+    );
 
     return (
         <SidebarGroup className={className}>
