@@ -21,9 +21,10 @@ export function NavMain({
 }) {
     const { isCurrentOrParentUrl } = useCurrentUrl();
     // Hours and pay is inside Attendance's address, so only the closest match is active.
-    const active = items
+    const closest = items
         .filter((item) => isCurrentOrParentUrl(item.href))
         .sort((a, b) => toUrl(b.href).length - toUrl(a.href).length)[0];
+    const active = items.find((item) => item.isActive) ?? closest;
 
     return (
         <SidebarGroup className={className}>

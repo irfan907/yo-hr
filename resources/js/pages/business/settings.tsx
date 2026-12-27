@@ -1,8 +1,8 @@
 import { Form, Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import BusinessSettingsController from '@/actions/App/Modules/Business/BusinessSettingsController';
-import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
+import SectionCard from '@/components/section-card';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -123,17 +123,14 @@ export default function BusinessSettings({ settings, currencies }: Props) {
                 {...BusinessSettingsController.update.form()}
                 options={{ preserveScroll: true }}
                 resetOnSuccess={['logo', 'remove_logo']}
-                className="space-y-12"
+                className="space-y-4"
             >
                 {({ processing, errors }) => (
                     <>
-                        <div className="space-y-6">
-                            <Heading
-                                variant="small"
-                                title="Brand"
-                                description="The name and logo appear here and in the staff app. The colour is for the staff app."
-                            />
-
+                        <SectionCard
+                            title="Brand"
+                            description="The name and logo appear here and in the staff app. The colour is for the staff app."
+                        >
                             <div className="grid gap-2">
                                 <Label htmlFor="brand_name">Brand name</Label>
                                 <Input
@@ -207,15 +204,12 @@ export default function BusinessSettings({ settings, currencies }: Props) {
                                 <InputError message={errors.brand_colour} />
                                 <BrandPreview colour={previewColour} />
                             </div>
-                        </div>
+                        </SectionCard>
 
-                        <div className="space-y-6">
-                            <Heading
-                                variant="small"
-                                title="Money"
-                                description="Used for pay rates, totals and exports"
-                            />
-
+                        <SectionCard
+                            title="Money"
+                            description="Used for pay rates, totals and exports"
+                        >
                             <div className="grid gap-2">
                                 <Label htmlFor="currency">Currency</Label>
                                 <Select
@@ -241,15 +235,12 @@ export default function BusinessSettings({ settings, currencies }: Props) {
                                 </Select>
                                 <InputError message={errors.currency} />
                             </div>
-                        </div>
+                        </SectionCard>
 
-                        <div className="space-y-6">
-                            <Heading
-                                variant="small"
-                                title="Attendance"
-                                description="When staff can clock in, and when a record is flagged"
-                            />
-
+                        <SectionCard
+                            title="Attendance"
+                            description="When staff can clock in, and when a record is flagged"
+                        >
                             {attendanceFields.map((field) => (
                                 <div key={field.name} className="grid gap-2">
                                     <Label htmlFor={field.name}>
@@ -275,7 +266,7 @@ export default function BusinessSettings({ settings, currencies }: Props) {
                                     <InputError message={errors[field.name]} />
                                 </div>
                             ))}
-                        </div>
+                        </SectionCard>
 
                         <Button disabled={processing}>Save</Button>
                     </>

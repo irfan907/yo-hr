@@ -2,7 +2,7 @@
 
 ## What it does
 
-Works out counted hours, weekly overtime and gross pay. The owner sees them under Attendance, Hours and pay.
+Works out counted hours, weekly overtime and gross pay. The owner sees them on Hours and pay.
 
 ## Counted hours
 

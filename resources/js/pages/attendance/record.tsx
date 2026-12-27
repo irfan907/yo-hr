@@ -3,6 +3,7 @@ import { useState } from 'react';
 import RecordsController from '@/actions/App/Modules/Attendance/RecordsController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
+import SectionCard from '@/components/section-card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -62,7 +63,7 @@ function Correction({
 
     return (
         <form
-            className="max-w-2xl space-y-6 rounded-lg border p-4"
+            className="space-y-6 rounded-xl border bg-card p-5"
             onSubmit={(event) => {
                 event.preventDefault();
                 form.submit(RecordsController.update(record.id), {
@@ -101,7 +102,7 @@ function Reopening({
 
     return (
         <form
-            className="max-w-2xl space-y-4 rounded-lg border p-4"
+            className="space-y-4 rounded-xl border bg-card p-5"
             onSubmit={(event) => {
                 event.preventDefault();
                 form.submit(RecordsController.reopen(record.id), {
@@ -199,13 +200,13 @@ export default function Record({
         <>
             <Head title={`${record.staff}, ${formatShortDay(record.day)}`} />
 
-            <div className="space-y-6 px-4 py-6">
+            <div className="px-4 py-6">
                 <div>
                     <Heading
                         title={record.staff}
                         description={`${formatShortDay(record.day)}, ${record.location}`}
                     />
-                    <div className="-mt-4 flex flex-wrap gap-1">
+                    <div className="-mt-4 mb-6 flex flex-wrap gap-1 empty:hidden">
                         {record.flags.map((flag) => (
                             <Badge key={flag.value} variant="outline">
                                 {flag.label}
@@ -214,191 +215,206 @@ export default function Record({
                     </div>
                 </div>
 
-                <dl className="grid max-w-2xl grid-cols-[8rem_1fr] gap-y-2 text-sm">
-                    {facts.map(([label, value]) => (
-                        <div key={label} className="contents">
-                            <dt className="text-muted-foreground">{label}</dt>
-                            <dd>{value}</dd>
-                        </div>
-                    ))}
-                </dl>
-
-                {photos.length > 0 && (
-                    <section aria-labelledby="photos">
-                        <h2 id="photos" className="font-medium">
-                            Kiosk photos
-                        </h2>
-                        <p className="mb-3 text-sm text-muted-foreground">
-                            Deleted when you finalise payroll for this day, or
-                            after 90 days
-                        </p>
-                        <ul className="flex flex-wrap gap-4">
-                            {photos.map((photo) => (
-                                <li key={photo.id} className="text-sm">
-                                    <img
-                                        src={showPhoto(photo.id).url}
-                                        alt={`${record.staff}, ${photo.label}`}
-                                        className="mb-1 h-36 rounded-lg border"
-                                    />
-                                    {photo.label}, {formatTime(photo.time)}
-                                </li>
-                            ))}
-                        </ul>
-                    </section>
-                )}
-
-                {requests.map((request) => (
-                    <div
-                        key={request.id}
-                        className="flex max-w-2xl flex-wrap items-center justify-between gap-2 rounded-lg border p-4 text-sm"
-                    >
-                        <div>
-                            <p className="font-medium">{request.type}</p>
-                            {request.message && (
-                                <p className="text-muted-foreground">
-                                    {request.message}
-                                </p>
-                            )}
-                        </div>
-                        <Button
-                            variant="outline"
-                            onClick={() => setAnswering(request)}
-                        >
-                            Answer
-                        </Button>
-                    </div>
-                ))}
-
-                {record.early_minutes > 0 && !isLocked && (
-                    <div className="max-w-2xl space-y-3 rounded-lg border p-4 text-sm">
-                        <p>
-                            <span className="font-medium">
-                                Started {formatMinutes(record.early_minutes)}{' '}
-                                early.
-                            </span>{' '}
-                            {record.counts_early_start === null
-                                ? 'Should that time count?'
-                                : record.counts_early_start
-                                  ? 'That time counts.'
-                                  : 'That time doesn’t count.'}
-                        </p>
-                        <div className="flex gap-2">
-                            {record.counts_early_start !== true && (
-                                <Button
-                                    variant="outline"
-                                    onClick={() => answerEarlyStart(true)}
-                                >
-                                    Count
-                                </Button>
-                            )}
-                            {record.counts_early_start !== false && (
-                                <Button
-                                    variant="outline"
-                                    onClick={() => answerEarlyStart(false)}
-                                >
-                                    Don’t count
-                                </Button>
-                            )}
-                        </div>
-                    </div>
-                )}
-
-                {editing === 'times' && !isLocked && (
-                    <Correction
-                        record={record}
-                        onClose={() => setEditing(null)}
-                    />
-                )}
-                {editing === 'reopen' && (
-                    <Reopening
-                        record={record}
-                        onClose={() => setEditing(null)}
-                    />
-                )}
-
-                {editing === null && (
-                    <div className="space-y-2">
-                        <div className="flex flex-wrap gap-2">
-                            {!isLocked && (
-                                <>
-                                    <Button
-                                        onClick={approve}
-                                        disabled={approvalProblem !== null}
-                                    >
-                                        Approve
-                                    </Button>
-                                    <Button
-                                        variant="outline"
-                                        onClick={() => setEditing('times')}
-                                    >
-                                        Correct times
-                                    </Button>
-                                </>
-                            )}
-                            {status === 'approved' && (
-                                <Button
-                                    variant="outline"
-                                    onClick={() => setEditing('reopen')}
-                                >
-                                    Reopen
-                                </Button>
-                            )}
-                            <Button variant="ghost" asChild>
-                                <Link
-                                    href={index({
-                                        query: { date: record.day },
-                                    })}
-                                >
-                                    See the week
-                                </Link>
-                            </Button>
-                        </div>
-                        {!isLocked && approvalProblem && (
-                            <p className="text-sm text-muted-foreground">
-                                {approvalProblem}
-                            </p>
-                        )}
-                        <InputError message={error} />
-                    </div>
-                )}
-
-                {history.length > 0 && (
-                    <section className="max-w-2xl" aria-labelledby="history">
-                        <h2 id="history" className="mb-3 font-medium">
-                            History
-                        </h2>
-                        <ol className="rounded-lg border text-sm">
-                            {history.map((entry, position) => (
-                                <li
-                                    key={position}
-                                    className="border-b px-4 py-3 last:border-b-0"
-                                >
-                                    <p>
-                                        <span className="font-medium">
-                                            {entry.action}
-                                        </span>
-                                        {entry.by && ` by ${entry.by}`}
-                                        <span className="text-muted-foreground">
-                                            , {entry.at}
-                                        </span>
+                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                    <div className="grid gap-4">
+                        {requests.map((request) => (
+                            <div
+                                key={request.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card p-5 text-sm"
+                            >
+                                <div>
+                                    <p className="font-medium">
+                                        {request.type}
                                     </p>
-                                    {entry.changes.map((change) => (
-                                        <p key={change.label}>
-                                            {change.label}:{' '}
-                                            {change.old ?? 'none'} →{' '}
-                                            {change.new ?? 'none'}
-                                        </p>
-                                    ))}
-                                    {entry.reason && (
+                                    {request.message && (
                                         <p className="text-muted-foreground">
-                                            {entry.reason}
+                                            {request.message}
                                         </p>
                                     )}
-                                </li>
-                            ))}
-                        </ol>
-                    </section>
-                )}
+                                </div>
+                                <Button
+                                    variant="outline"
+                                    onClick={() => setAnswering(request)}
+                                >
+                                    Answer
+                                </Button>
+                            </div>
+                        ))}
+
+                        {record.early_minutes > 0 && !isLocked && (
+                            <div className="space-y-3 rounded-xl border bg-card p-5 text-sm">
+                                <p>
+                                    <span className="font-medium">
+                                        Started{' '}
+                                        {formatMinutes(record.early_minutes)}{' '}
+                                        early.
+                                    </span>{' '}
+                                    {record.counts_early_start === null
+                                        ? 'Should that time count?'
+                                        : record.counts_early_start
+                                          ? 'That time counts.'
+                                          : 'That time doesn’t count.'}
+                                </p>
+                                <div className="flex gap-2">
+                                    {record.counts_early_start !== true && (
+                                        <Button
+                                            variant="outline"
+                                            onClick={() =>
+                                                answerEarlyStart(true)
+                                            }
+                                        >
+                                            Count
+                                        </Button>
+                                    )}
+                                    {record.counts_early_start !== false && (
+                                        <Button
+                                            variant="outline"
+                                            onClick={() =>
+                                                answerEarlyStart(false)
+                                            }
+                                        >
+                                            Don’t count
+                                        </Button>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                        {editing === 'times' && !isLocked && (
+                            <Correction
+                                record={record}
+                                onClose={() => setEditing(null)}
+                            />
+                        )}
+                        {editing === 'reopen' && (
+                            <Reopening
+                                record={record}
+                                onClose={() => setEditing(null)}
+                            />
+                        )}
+                        <SectionCard title="Hours">
+                            {' '}
+                            <dl className="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
+                                {facts.map(([label, value]) => (
+                                    <div key={label} className="contents">
+                                        <dt className="text-muted-foreground">
+                                            {label}
+                                        </dt>
+                                        <dd>{value}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                            {editing === null && (
+                                <div className="space-y-2">
+                                    <div className="flex flex-wrap gap-2">
+                                        {!isLocked && (
+                                            <>
+                                                <Button
+                                                    onClick={approve}
+                                                    disabled={
+                                                        approvalProblem !== null
+                                                    }
+                                                >
+                                                    Approve
+                                                </Button>
+                                                <Button
+                                                    variant="outline"
+                                                    onClick={() =>
+                                                        setEditing('times')
+                                                    }
+                                                >
+                                                    Correct times
+                                                </Button>
+                                            </>
+                                        )}
+                                        {status === 'approved' && (
+                                            <Button
+                                                variant="outline"
+                                                onClick={() =>
+                                                    setEditing('reopen')
+                                                }
+                                            >
+                                                Reopen
+                                            </Button>
+                                        )}
+                                        <Button variant="ghost" asChild>
+                                            <Link
+                                                href={index({
+                                                    query: { date: record.day },
+                                                })}
+                                            >
+                                                See the week
+                                            </Link>
+                                        </Button>
+                                    </div>
+                                    {!isLocked && approvalProblem && (
+                                        <p className="text-sm text-muted-foreground">
+                                            {approvalProblem}
+                                        </p>
+                                    )}
+                                    <InputError message={error} />
+                                </div>
+                            )}
+                        </SectionCard>
+                    </div>
+                    <div className="grid gap-4">
+                        {' '}
+                        {photos.length > 0 && (
+                            <SectionCard
+                                title="Kiosk photos"
+                                description="Deleted when you finalise payroll for this day, or after 90 days"
+                            >
+                                <ul className="flex flex-wrap gap-4">
+                                    {photos.map((photo) => (
+                                        <li key={photo.id} className="text-sm">
+                                            <img
+                                                src={showPhoto(photo.id).url}
+                                                alt={`${record.staff}, ${photo.label}`}
+                                                className="mb-1 h-36 rounded-lg border"
+                                            />
+                                            {photo.label},{' '}
+                                            {formatTime(photo.time)}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </SectionCard>
+                        )}
+                        {history.length > 0 && (
+                            <SectionCard title="History" isFlush>
+                                <ol className="text-sm">
+                                    {history.map((entry, position) => (
+                                        <li
+                                            key={position}
+                                            className="border-b px-5 py-3 last:border-b-0"
+                                        >
+                                            <p>
+                                                <span className="font-medium">
+                                                    {entry.action}
+                                                </span>
+                                                {entry.by && ` by ${entry.by}`}
+                                                <span className="text-muted-foreground">
+                                                    , {entry.at}
+                                                </span>
+                                            </p>
+                                            {entry.changes.map((change) => (
+                                                <p key={change.label}>
+                                                    {change.label}:{' '}
+                                                    {change.old ?? 'none'} →{' '}
+                                                    {change.new ?? 'none'}
+                                                </p>
+                                            ))}
+                                            {entry.reason && (
+                                                <p className="text-muted-foreground">
+                                                    {entry.reason}
+                                                </p>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ol>
+                            </SectionCard>
+                        )}
+                    </div>
+                </div>
             </div>
 
             {answering && (

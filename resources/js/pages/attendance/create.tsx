@@ -63,7 +63,7 @@ export default function AddRecord({ shift, staff, locations }: Props) {
                 />
 
                 <form
-                    className="space-y-6"
+                    className="space-y-6 rounded-xl border bg-card p-5"
                     onSubmit={(event) => {
                         event.preventDefault();
                         form.submit(RecordsController.store());
