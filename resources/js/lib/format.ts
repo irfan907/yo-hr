@@ -28,6 +28,37 @@ export function formatMinutes(minutes: number): string {
     return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
 }
 
+/** A pay type's amounts, in pence and minutes. Only the ones its kind needs are filled in. */
+export type Amounts = {
+    hourly_rate_pence: number | null;
+    yearly_salary_pence: number | null;
+    contracted_weekly_minutes: number | null;
+    overtime_rate_pence: number | null;
+};
+
+/** "£12.75 an hour" or "£32,000.00 a year, 40h a week, overtime £18.00 an hour". */
+export function formatAmounts(
+    amounts: Amounts | null,
+    currency: string,
+): string {
+    if (!amounts) {
+        return 'No amounts yet';
+    }
+
+    return [
+        amounts.hourly_rate_pence &&
+            `${formatMoney(amounts.hourly_rate_pence, currency)} an hour`,
+        amounts.yearly_salary_pence &&
+            `${formatMoney(amounts.yearly_salary_pence, currency)} a year`,
+        amounts.contracted_weekly_minutes &&
+            `${formatMinutes(amounts.contracted_weekly_minutes)} a week`,
+        amounts.overtime_rate_pence &&
+            `overtime ${formatMoney(amounts.overtime_rate_pence, currency)} an hour`,
+    ]
+        .filter(Boolean)
+        .join(', ');
+}
+
 /** "8:45am" or "10pm" from "08:45" or "22:00". */
 export function formatTime(time: string): string {
     const [hours, minutes] = time.split(':').map(Number);

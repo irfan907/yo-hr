@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import RotaController from '@/actions/App/Modules/Rota/RotaController';
 import Heading from '@/components/heading';
@@ -11,6 +11,7 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import {
     Select,
     SelectContent,
@@ -18,8 +19,9 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
-import { formatMinutes, formatShortDay, formatTime } from '@/lib/format';
-import { cn } from '@/lib/utils';
+import { formatMinutes, formatMonth, formatShortDay } from '@/lib/format';
+import DayTimeline from '@/pages/rota/day-timeline';
+import DaysTable from '@/pages/rota/days-table';
 import ShiftDialog from '@/pages/rota/shift-dialog';
 import type { ShiftDraft } from '@/pages/rota/shift-dialog';
 import { index } from '@/routes/rota';
@@ -58,52 +60,44 @@ export type Shift = {
 
 type CopyResult = { copied: number; skipped: string[] };
 
+type View = 'week' | 'day' | 'person';
+
 type Props = {
-    week: { starts_on: string; days: string[]; previous: string; next: string };
+    view: View;
+    period: {
+        date: string;
+        week_starts_on: string;
+        previous: string;
+        next: string;
+    };
+    /** The hours are filled in only when one person is shown. */
+    weeks: {
+        starts_on: string;
+        days: string[];
+        planned_minutes: number | null;
+        contracted_minutes: number | null;
+    }[];
     today: string;
     locationId: number | null;
+    /** The person shown in the person view. */
+    staffId: number | null;
     locations: Location[];
     staff: Person[];
     shifts: Shift[];
 };
 
-function ShiftButton({
-    shift,
-    location,
-    onClick,
-}: {
-    shift: Shift;
-    location?: string;
-    onClick: () => void;
-}) {
-    return (
-        <button
-            type="button"
-            onClick={onClick}
-            className={cn(
-                'w-full rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                shift.is_draft && 'border-dashed border-foreground/40',
-            )}
-        >
-            <span className="block font-medium">
-                {formatTime(shift.start)} – {formatTime(shift.end)}
-                {shift.is_overnight && (
-                    <span className="font-normal whitespace-nowrap text-muted-foreground">
-                        {' '}
-                        (+1 day)
-                    </span>
-                )}
-            </span>
-            {location && (
-                <span className="block text-muted-foreground">{location}</span>
-            )}
-            {shift.is_draft && (
-                <span className="block text-muted-foreground italic">
-                    Draft
-                </span>
-            )}
-        </button>
-    );
+const views: { value: View; label: string }[] = [
+    { value: 'week', label: 'Week' },
+    { value: 'day', label: 'Day' },
+    { value: 'person', label: 'Person' },
+];
+
+const periodNames = { week: 'week', day: 'day', person: 'month' };
+
+function describeHours(planned: number, contracted: number | null): string {
+    return contracted === null
+        ? formatMinutes(planned)
+        : `${formatMinutes(planned)} of ${formatMinutes(contracted)}`;
 }
 
 function publishStatus({ is_published, draft_count }: Location): string {
@@ -117,9 +111,12 @@ function publishStatus({ is_published, draft_count }: Location): string {
 }
 
 export default function Rota({
-    week,
+    view,
+    period,
+    weeks,
     today,
     locationId,
+    staffId,
     locations,
     staff,
     shifts,
@@ -129,11 +126,48 @@ export default function Rota({
     const [isCopying, setIsCopying] = useState(false);
     const [publishingId, setPublishingId] = useState<number | null>(null);
 
-    const locationNames = new Map(locations.map(({ id, name }) => [id, name]));
-    const urlFor = (weekStart: string, location: number | null = locationId) =>
-        index({
-            query: { week: weekStart, location: location ?? undefined },
+    const days = weeks[0].days;
+    const person = staff.find(({ id }) => id === staffId);
+    const isNow =
+        view === 'week'
+            ? days.includes(today)
+            : view === 'day'
+              ? period.date === today
+              : period.date.slice(0, 7) === today.slice(0, 7);
+    // With one location chosen, naming it on every shift adds nothing.
+    const locationNames = new Map(
+        locationId && view !== 'person'
+            ? []
+            : locations.map(({ id, name }) => [id, name]),
+    );
+
+    const urlFor = (
+        changes: Partial<{
+            view: View;
+            date: string;
+            location: number | null;
+            staff: number;
+        }>,
+    ) => {
+        const next = {
+            view,
+            date: period.date,
+            location: locationId,
+            staff: staffId,
+            ...changes,
+        };
+
+        return index({
+            query: {
+                view: next.view === 'week' ? undefined : next.view,
+                date: next.date,
+                location: next.location ?? undefined,
+                staff: next.staff ?? undefined,
+            },
         }).url;
+    };
+    const go = (changes: Parameters<typeof urlFor>[0]) =>
+        router.get(urlFor(changes), {}, { preserveScroll: true });
 
     const newShift = (day: string, person?: Person): ShiftDraft => {
         const choices = person?.location_ids ?? [];
@@ -153,7 +187,7 @@ export default function Rota({
     const copyLastWeek = () => {
         router.post(
             RotaController.copyLastWeek().url,
-            { week: week.starts_on, location_id: locationId },
+            { week: period.week_starts_on, location_id: locationId },
             {
                 preserveScroll: true,
                 onStart: () => setIsCopying(true),
@@ -168,7 +202,7 @@ export default function Rota({
     const publish = (location: Location) => {
         router.post(
             RotaController.publish().url,
-            { week: week.starts_on, location_id: location.id },
+            { week: period.week_starts_on, location_id: location.id },
             {
                 preserveScroll: true,
                 onStart: () => setPublishingId(location.id),
@@ -185,21 +219,44 @@ export default function Rota({
         );
     };
 
-    const defaultDay = week.days.includes(today) ? today : week.starts_on;
+    const defaultDay =
+        view === 'day' || !isNow
+            ? view === 'week'
+                ? period.week_starts_on
+                : period.date
+            : today;
     const actions = (
         <div className="flex flex-wrap gap-2">
-            <Button
-                variant="outline"
-                onClick={copyLastWeek}
-                disabled={isCopying}
-            >
-                Copy last week
-            </Button>
-            <Button onClick={() => setDraft(newShift(defaultDay))}>
+            {view === 'week' && (
+                <Button
+                    variant="outline"
+                    onClick={copyLastWeek}
+                    disabled={isCopying}
+                >
+                    Copy last week
+                </Button>
+            )}
+            <Button onClick={() => setDraft(newShift(defaultDay, person))}>
                 Add shift
             </Button>
         </div>
     );
+
+    const personLink = (each: Person, hours: string) => (
+        <>
+            <Link
+                href={urlFor({ view: 'person', staff: each.id })}
+                className="underline-offset-4 hover:underline"
+            >
+                {each.name}
+            </Link>
+            <span className="block text-xs font-normal text-muted-foreground">
+                {hours}
+                {!each.is_active && ', inactive'}
+            </span>
+        </>
+    );
+    const tableProps = { shifts, today, locationNames, onOpen: setDraft };
 
     return (
         <>
@@ -215,231 +272,269 @@ export default function Rota({
                 </div>
 
                 <div className="mb-4 flex flex-wrap items-center gap-2">
+                    <nav
+                        aria-label="View"
+                        className="flex rounded-lg border bg-card p-0.5"
+                    >
+                        {views.map(({ value, label }) => (
+                            <Button
+                                key={value}
+                                variant={value === view ? 'secondary' : 'ghost'}
+                                size="sm"
+                                asChild
+                            >
+                                <Link
+                                    href={urlFor({ view: value })}
+                                    aria-current={
+                                        value === view ? 'page' : undefined
+                                    }
+                                >
+                                    {label}
+                                </Link>
+                            </Button>
+                        ))}
+                    </nav>
                     <Button variant="outline" size="icon" asChild>
                         <Link
-                            href={urlFor(week.previous)}
-                            aria-label="Previous week"
+                            href={urlFor({ date: period.previous })}
+                            aria-label={`Previous ${periodNames[view]}`}
                         >
                             <ChevronLeft />
                         </Link>
                     </Button>
                     <Button variant="outline" size="icon" asChild>
-                        <Link href={urlFor(week.next)} aria-label="Next week">
+                        <Link
+                            href={urlFor({ date: period.next })}
+                            aria-label={`Next ${periodNames[view]}`}
+                        >
                             <ChevronRight />
                         </Link>
                     </Button>
                     <p className="px-1 font-medium">
-                        {formatShortDay(week.days[0])} –{' '}
-                        {formatShortDay(week.days[6])}
+                        {view === 'week' &&
+                            `${formatShortDay(days[0])} – ${formatShortDay(days[6])}`}
+                        {view === 'day' && formatShortDay(period.date)}
+                        {view === 'person' && formatMonth(period.date)}
                     </p>
-                    {!week.days.includes(today) && (
+                    {!isNow && (
                         <Button variant="ghost" size="sm" asChild>
-                            <Link href={urlFor(today)}>This week</Link>
+                            <Link href={urlFor({ date: today })}>
+                                {view === 'day'
+                                    ? 'Today'
+                                    : `This ${periodNames[view]}`}
+                            </Link>
                         </Button>
                     )}
-                    <Select
-                        value={String(locationId ?? 'all')}
-                        onValueChange={(value) =>
-                            router.get(
-                                urlFor(
-                                    week.starts_on,
-                                    value === 'all' ? null : Number(value),
-                                ),
-                                {},
-                                { preserveScroll: true },
-                            )
-                        }
-                    >
-                        <SelectTrigger
-                            aria-label="Location"
-                            className="sm:ml-auto"
-                        >
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="all">All locations</SelectItem>
-                            {locations.map(({ id, name }) => (
-                                <SelectItem key={id} value={String(id)}>
-                                    {name}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
+                    <div className="flex flex-wrap gap-2 sm:ml-auto">
+                        {view === 'day' && (
+                            <Input
+                                type="date"
+                                aria-label="Go to a day"
+                                className="w-40"
+                                value={period.date}
+                                onChange={(event) =>
+                                    event.target.value &&
+                                    go({ date: event.target.value })
+                                }
+                            />
+                        )}
+                        {view === 'person' ? (
+                            <Select
+                                value={String(staffId ?? '')}
+                                onValueChange={(value) =>
+                                    go({ staff: Number(value) })
+                                }
+                            >
+                                <SelectTrigger aria-label="Person">
+                                    <SelectValue placeholder="Choose a person" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {staff.map(({ id, name }) => (
+                                        <SelectItem key={id} value={String(id)}>
+                                            {name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        ) : (
+                            <Select
+                                value={String(locationId ?? 'all')}
+                                onValueChange={(value) =>
+                                    go({
+                                        location:
+                                            value === 'all'
+                                                ? null
+                                                : Number(value),
+                                    })
+                                }
+                            >
+                                <SelectTrigger aria-label="Location">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">
+                                        All locations
+                                    </SelectItem>
+                                    {locations.map(({ id, name }) => (
+                                        <SelectItem key={id} value={String(id)}>
+                                            {name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        )}
+                    </div>
                 </div>
 
-                <ul
-                    aria-label="Publishing"
-                    className="mb-4 grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-4"
-                >
-                    {locations
-                        .filter(
-                            ({ id, is_active }) =>
-                                is_active && (!locationId || id === locationId),
-                        )
-                        .map((location) => (
-                            <li
-                                key={location.id}
-                                className="flex min-h-16 items-center justify-between gap-4 rounded-xl border bg-card px-4 py-3"
-                            >
-                                <span className="min-w-0">
-                                    <span className="block font-medium">
-                                        {location.name}
+                {view === 'week' && (
+                    <ul
+                        aria-label="Publishing"
+                        className="mb-4 grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-4"
+                    >
+                        {locations
+                            .filter(
+                                ({ id, is_active }) =>
+                                    is_active &&
+                                    (!locationId || id === locationId),
+                            )
+                            .map((location) => (
+                                <li
+                                    key={location.id}
+                                    className="flex min-h-16 items-center justify-between gap-4 rounded-xl border bg-card px-4 py-3"
+                                >
+                                    <span className="min-w-0">
+                                        <span className="block font-medium">
+                                            {location.name}
+                                        </span>
+                                        <span className="block text-muted-foreground">
+                                            {publishStatus(location)}
+                                        </span>
                                     </span>
-                                    <span className="block text-muted-foreground">
-                                        {publishStatus(location)}
-                                    </span>
-                                </span>
-                                {(!location.is_published ||
-                                    location.draft_count > 0) && (
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={publishingId !== null}
-                                        aria-label={`Publish ${location.name}`}
-                                        onClick={() => publish(location)}
-                                    >
-                                        Publish
-                                    </Button>
-                                )}
-                            </li>
-                        ))}
-                </ul>
+                                    {(!location.is_published ||
+                                        location.draft_count > 0) && (
+                                        <Button
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={publishingId !== null}
+                                            aria-label={`Publish ${location.name}`}
+                                            onClick={() => publish(location)}
+                                        >
+                                            Publish
+                                        </Button>
+                                    )}
+                                </li>
+                            ))}
+                    </ul>
+                )}
 
                 {shifts.length === 0 && (
                     <div className="mb-4 flex flex-col items-center gap-4 rounded-xl border border-dashed p-8 text-center">
-                        <p className="font-medium">No shifts this week</p>
+                        <p className="font-medium">
+                            No shifts this {periodNames[view]}
+                        </p>
                         {actions}
                     </div>
                 )}
 
-                {staff.length > 0 && (
-                    <div className="overflow-x-auto rounded-xl border bg-card">
-                        <table className="w-full min-w-[60rem] table-fixed border-collapse text-sm">
-                            <thead>
-                                <tr className="border-b">
-                                    <th
-                                        scope="col"
-                                        className="sticky left-0 z-10 w-40 bg-card p-3 text-left font-medium"
+                {view === 'week' && staff.length > 0 && (
+                    <DaysTable
+                        {...tableProps}
+                        corner="Staff"
+                        columns={days.map((day) => ({
+                            key: day,
+                            isToday: day === today,
+                            heading: (
+                                <Link
+                                    href={urlFor({ view: 'day', date: day })}
+                                    className="underline-offset-4 hover:underline"
+                                >
+                                    {formatShortDay(day)}
+                                </Link>
+                            ),
+                        }))}
+                        rows={staff.map((each) => ({
+                            key: each.id,
+                            person: each,
+                            days: days.map((day) => ({ day })),
+                            heading: personLink(
+                                each,
+                                describeHours(
+                                    each.planned_minutes,
+                                    each.contracted_minutes,
+                                ),
+                            ),
+                        }))}
+                        onAdd={(each, day) => setDraft(newShift(day, each))}
+                        onRemoveOff={removeOff}
+                    />
+                )}
+
+                {view === 'day' && staff.length > 0 && (
+                    <DayTimeline
+                        day={period.date}
+                        staff={staff}
+                        shifts={shifts}
+                        locationNames={locationNames}
+                        heading={(each) =>
+                            personLink(
+                                each,
+                                shifts.some(
+                                    ({ staff_id }) => staff_id === each.id,
+                                )
+                                    ? formatMinutes(each.planned_minutes)
+                                    : 'No shift',
+                            )
+                        }
+                        onOpen={setDraft}
+                        onAdd={(each) => setDraft(newShift(period.date, each))}
+                        onRemoveOff={(each) => removeOff(each, period.date)}
+                    />
+                )}
+
+                {view === 'person' && person && (
+                    <DaysTable
+                        {...tableProps}
+                        corner="Week"
+                        columns={days.map((day) => ({
+                            key: day,
+                            isToday: false,
+                            heading: formatShortDay(day).split(' ')[0],
+                        }))}
+                        rows={weeks.map((week) => ({
+                            key: week.starts_on,
+                            person,
+                            days: week.days.map((day) => ({
+                                day,
+                                label: formatShortDay(day)
+                                    .split(' ')
+                                    .slice(1)
+                                    .join(' '),
+                                isFaded:
+                                    day.slice(0, 7) !== period.date.slice(0, 7),
+                            })),
+                            heading: (
+                                <>
+                                    <Link
+                                        href={urlFor({
+                                            view: 'week',
+                                            date: week.starts_on,
+                                        })}
+                                        className="underline-offset-4 hover:underline"
                                     >
-                                        Staff
-                                    </th>
-                                    {week.days.map((day) => (
-                                        <th
-                                            key={day}
-                                            scope="col"
-                                            className={cn(
-                                                'border-l p-3 text-left font-medium',
-                                                day === today && 'bg-muted',
-                                            )}
-                                            aria-current={
-                                                day === today
-                                                    ? 'date'
-                                                    : undefined
-                                            }
-                                        >
-                                            {formatShortDay(day)}
-                                        </th>
-                                    ))}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {staff.map((person) => (
-                                    <tr
-                                        key={person.id}
-                                        className="border-b last:border-b-0"
-                                    >
-                                        <th
-                                            scope="row"
-                                            className="sticky left-0 z-10 bg-card p-3 text-left align-top font-medium"
-                                        >
-                                            {person.name}
-                                            <span className="block text-xs font-normal text-muted-foreground">
-                                                {formatMinutes(
-                                                    person.planned_minutes,
-                                                )}
-                                                {person.contracted_minutes !==
-                                                    null &&
-                                                    ` of ${formatMinutes(person.contracted_minutes)}`}
-                                                {!person.is_active &&
-                                                    ', inactive'}
-                                            </span>
-                                        </th>
-                                        {week.days.map((day) => (
-                                            <td
-                                                key={day}
-                                                className="group border-l p-1.5 align-top"
-                                            >
-                                                <div className="flex min-h-14 flex-col gap-1.5">
-                                                    {shifts
-                                                        .filter(
-                                                            (shift) =>
-                                                                shift.staff_id ===
-                                                                    person.id &&
-                                                                shift.day ===
-                                                                    day,
-                                                        )
-                                                        .map((shift) => (
-                                                            <ShiftButton
-                                                                key={shift.id}
-                                                                shift={shift}
-                                                                location={
-                                                                    locationId
-                                                                        ? undefined
-                                                                        : locationNames.get(
-                                                                              shift.location_id,
-                                                                          )
-                                                                }
-                                                                onClick={() =>
-                                                                    setDraft(
-                                                                        shift,
-                                                                    )
-                                                                }
-                                                            />
-                                                        ))}
-                                                    {person.off_days.includes(
-                                                        day,
-                                                    ) ? (
-                                                        <button
-                                                            type="button"
-                                                            className="flex-1 rounded-md bg-muted px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground"
-                                                            title="Remove Off"
-                                                            aria-label={`${person.name} is Off on ${formatShortDay(day)}. Remove Off.`}
-                                                            onClick={() =>
-                                                                removeOff(
-                                                                    person,
-                                                                    day,
-                                                                )
-                                                            }
-                                                        >
-                                                            Off
-                                                        </button>
-                                                    ) : (
-                                                        person.is_active && (
-                                                            <button
-                                                                type="button"
-                                                                className="flex min-h-6 flex-1 items-center justify-center rounded-md text-muted-foreground/40 hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground"
-                                                                aria-label={`Add shift for ${person.name} on ${formatShortDay(day)}`}
-                                                                onClick={() =>
-                                                                    setDraft(
-                                                                        newShift(
-                                                                            day,
-                                                                            person,
-                                                                        ),
-                                                                    )
-                                                                }
-                                                            >
-                                                                <Plus className="size-4" />
-                                                            </button>
-                                                        )
-                                                    )}
-                                                </div>
-                                            </td>
-                                        ))}
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
+                                        {formatShortDay(week.starts_on)}
+                                    </Link>
+                                    <span className="block text-xs font-normal text-muted-foreground">
+                                        {describeHours(
+                                            week.planned_minutes ?? 0,
+                                            week.contracted_minutes,
+                                        )}
+                                    </span>
+                                </>
+                            ),
+                        }))}
+                        onAdd={(each, day) => setDraft(newShift(day, each))}
+                        onRemoveOff={removeOff}
+                    />
                 )}
             </div>
 

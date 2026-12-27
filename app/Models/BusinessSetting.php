@@ -15,8 +15,10 @@ use Illuminate\Support\Facades\Storage;
  * @property int $late_after_minutes
  * @property int $earliest_clock_in_minutes
  * @property int $missed_clock_out_minutes
+ * @property bool $auto_approves_records finished records with nothing to check
+ * @property bool $takes_kiosk_photos
  */
-#[Fillable(['brand_name', 'logo_path', 'brand_colour', 'currency', 'late_after_minutes', 'earliest_clock_in_minutes', 'missed_clock_out_minutes'])]
+#[Fillable(['brand_name', 'logo_path', 'brand_colour', 'currency', 'late_after_minutes', 'earliest_clock_in_minutes', 'missed_clock_out_minutes', 'auto_approves_records', 'takes_kiosk_photos'])]
 class BusinessSetting extends Model
 {
     /**
@@ -30,6 +32,8 @@ class BusinessSetting extends Model
         'late_after_minutes' => 5,
         'earliest_clock_in_minutes' => 15,
         'missed_clock_out_minutes' => 120,
+        'auto_approves_records' => false,
+        'takes_kiosk_photos' => true,
     ];
 
     /**
@@ -72,6 +76,8 @@ class BusinessSetting extends Model
             'late_after_minutes' => 'integer',
             'earliest_clock_in_minutes' => 'integer',
             'missed_clock_out_minutes' => 'integer',
+            'auto_approves_records' => 'boolean',
+            'takes_kiosk_photos' => 'boolean',
         ];
     }
 }

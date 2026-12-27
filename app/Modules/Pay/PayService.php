@@ -14,6 +14,7 @@ use App\Models\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -21,7 +22,7 @@ use Illuminate\Validation\ValidationException;
  */
 class PayService
 {
-    private const RECORD_DETAILS = ['staff.payRates.payType.paidBreakRules', 'shift', 'breaks', 'location'];
+    private const RECORD_DETAILS = ['staff.payHistory.payType.paidBreakRules', 'staff.payHistory.payType.payRates', 'shift', 'breaks', 'location'];
 
     /**
      * The minutes that count towards pay, or null while a time is missing.
@@ -51,7 +52,7 @@ class PayService
 
             return max(0, (int) $breakStart->diffInMinutes($breakEnd));
         });
-        $paidBreakMinutes = $record->staff->payRateOn($record->day)?->payType->paidBreakMinutesOn($record->day) ?? 0;
+        $paidBreakMinutes = $record->staff->payTypeOn($record->day)?->paidBreakMinutesOn($record->day) ?? 0;
 
         return (int) $start->diffInMinutes($end) - max(0, $breakMinutes - $paidBreakMinutes);
     }
@@ -107,7 +108,7 @@ class PayService
     {
         $firstDay = $month->startOfMonth();
 
-        if (! $this->isSalariedIn($staff, $firstDay) || ! $this->isPartMonth($staff, $firstDay)) {
+        if (! $this->salaryRateIn($staff, $firstDay) || ! $this->isPartMonth($staff, $firstDay)) {
             throw ValidationException::withMessages(['amount' => 'This person’s full monthly salary is worked out for them.']);
         }
 
@@ -134,7 +135,7 @@ class PayService
         $records = $this->records($from->startOfWeek(CarbonImmutable::MONDAY), $to)->groupBy('staff_id');
         $rows = $overtime = $partMonths = $warnings = [];
 
-        foreach (Staff::query()->with('payRates.payType.paidBreakRules')->orderBy('name')->get() as $staff) {
+        foreach (Staff::query()->with(['payHistory.payType.paidBreakRules', 'payHistory.payType.payRates'])->orderBy('name')->get() as $staff) {
             $all = $records->get($staff->id) ?? new Collection;
             $inPeriod = $all->filter(fn (AttendanceRecord $record) => $record->day->gte($from));
             $lines = [];
@@ -166,13 +167,14 @@ class PayService
                 }
             }
 
-            if ($isMonth && $this->isSalariedIn($staff, $from) && $this->wasEmployed($staff, $from, $to)) {
-                $rate = $staff->payRateOn($to) ?? throw new \LogicException('A salaried person always has a pay rate.');
+            $rate = $isMonth && $this->wasEmployed($staff, $from, $to) ? $this->salaryRateIn($staff, $from) : null;
+
+            if ($rate) {
                 $salary = (int) round((int) $rate->yearly_salary_pence / 12);
 
                 if ($this->isPartMonth($staff, $from)) {
                     $salary = $this->findPartMonthSalary($staff, $from)?->amount_pence;
-                    $partMonths[] = ['staff_id' => $staff->id, 'staff' => $staff->name, 'amount_pence' => $salary, 'reason' => $staff->start_date->gt($from) ? "Started {$staff->start_date->format('j M')}" : "Left {$staff->left_on?->format('j M')}"];
+                    $partMonths[] = ['staff_id' => $staff->id, 'staff' => $staff->name, 'amount_pence' => $salary, 'reason' => $this->partMonthReason($staff, $from)];
                 }
 
                 if ($salary === null) {
@@ -248,9 +250,8 @@ class PayService
     private function describeOvertime(Staff $staff, CarbonImmutable $monday, Collection $records): ?array
     {
         $sunday = $monday->addDays(6);
-        $startRate = $staff->payRateOn($monday);
-        $endRate = $staff->payRateOn($sunday);
-        $rate = collect([$endRate, $startRate])->first(fn (?PayRate $rate) => $rate?->payType->kind === PayKind::SalaryOvertime);
+        $rates = $this->ratesIn($staff, $monday, $sunday);
+        $rate = $rates->last(fn (PayRate $rate) => $rate->payType->kind === PayKind::SalaryOvertime);
 
         if (! $rate) {
             return null;
@@ -258,7 +259,7 @@ class PayService
 
         $countedMinutes = (int) $records->sum(fn (AttendanceRecord $record) => $this->countedMinutes($record));
         // Contracted hours can't be split between two pay types, so the owner decides.
-        $needsEntry = $startRate?->pay_type_id !== $endRate?->pay_type_id;
+        $needsEntry = $rates->unique('pay_type_id')->count() > 1;
         $contracted = $needsEntry ? null : (int) $rate->contracted_weekly_minutes;
         $worked = $contracted === null ? null : max(0, $countedMinutes - $contracted);
         $approved = $this->findOvertimeApproval($staff, $monday)?->minutes;
@@ -339,14 +340,47 @@ class PayService
         return $staff->start_date->lte($to) && ($staff->left_on === null || $staff->left_on->gte($from->startOfDay()));
     }
 
-    private function isSalariedIn(Staff $staff, CarbonImmutable $month): bool
+    /**
+     * What someone was on during these days: on the first day, after each change of pay type, and on the last day.
+     *
+     * @return SupportCollection<int, PayRate>
+     */
+    private function ratesIn(Staff $staff, CarbonImmutable $from, CarbonImmutable $to): SupportCollection
     {
-        return $staff->payRateOn($month->endOfMonth())?->yearly_salary_pence !== null;
+        $changes = $staff->payHistory->pluck('starts_on')->filter(fn (CarbonImmutable $day) => $day->betweenIncluded($from, $to));
+
+        return collect([$from, ...$changes, $to])->map(fn (CarbonImmutable $day) => $staff->payRateOn($day))->filter()->values();
+    }
+
+    /**
+     * The last salary someone was on in a month, or null if they were hourly all month.
+     */
+    private function salaryRateIn(Staff $staff, CarbonImmutable $month): ?PayRate
+    {
+        return $this->ratesIn($staff, $month->startOfMonth(), $month->endOfMonth())->last(fn (PayRate $rate) => $rate->yearly_salary_pence !== null);
+    }
+
+    /**
+     * Whether the salary changed, started or stopped partway through a month because of a new pay type.
+     */
+    private function changesSalaryIn(Staff $staff, CarbonImmutable $month): bool
+    {
+        return $this->ratesIn($staff, $month->startOfMonth(), $month->endOfMonth())->unique('yearly_salary_pence')->count() > 1;
+    }
+
+    private function partMonthReason(Staff $staff, CarbonImmutable $month): string
+    {
+        return implode(', ', array_filter([
+            $staff->start_date->gt($month) ? "Started {$staff->start_date->format('j M')}" : null,
+            $this->changesSalaryIn($staff, $month) ? 'Pay type changed' : null,
+            $staff->left_on?->lt($month->endOfMonth()->startOfDay()) ? "Left {$staff->left_on->format('j M')}" : null,
+        ]));
     }
 
     private function isPartMonth(Staff $staff, CarbonImmutable $month): bool
     {
         return $staff->start_date->gt($month->startOfMonth())
+            || $this->changesSalaryIn($staff, $month)
             || ($staff->left_on !== null && $staff->left_on->lt($month->endOfMonth()->startOfDay()));
     }
 

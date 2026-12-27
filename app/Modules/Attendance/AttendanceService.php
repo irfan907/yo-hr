@@ -29,7 +29,7 @@ class AttendanceService
     private const UNSCHEDULED_LIMIT_HOURS = 12;
 
     /** Everything needed to describe a record and count its hours. */
-    private const RECORD_DETAILS = ['staff.payRates.payType.paidBreakRules', 'location', 'shift', 'breaks'];
+    private const RECORD_DETAILS = ['staff.payHistory.payType.paidBreakRules', 'staff.payHistory.payType.payRates', 'location', 'shift', 'breaks'];
 
     public function __construct(private PayService $payService) {}
 
@@ -240,6 +240,8 @@ class AttendanceService
         return [
             'record' => [
                 ...$this->describe($record),
+                'clocked_in_with' => $record->clocked_in_with?->label(),
+                'clocked_out_with' => $record->clocked_out_with?->label(),
                 'clocked_in_input' => $record->clocked_in_at->format('Y-m-d\TH:i'),
                 'clocked_out_input' => $record->clocked_out_at?->format('Y-m-d\TH:i'),
                 'break_inputs' => $record->breaks->map(fn (AttendanceBreak $break) => [
@@ -276,6 +278,7 @@ class AttendanceService
                 'record rejected' => 'Rejected',
                 'early start answered' => ($log->new_values['counts_early_start'] ?? false) ? 'Early start counted' : 'Early start not counted',
                 'record approved' => 'Approved',
+                'record approved automatically' => 'Approved automatically',
                 'record reopened' => 'Reopened',
                 default => $log->action,
             },

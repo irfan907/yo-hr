@@ -10,6 +10,7 @@ use App\Models\Shift;
 use App\Models\Staff;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -20,54 +21,62 @@ class RotaController extends Controller
 {
     public function __construct(private RotaService $rotaService) {}
 
+    /**
+     * A week of everyone, a day of everyone, or a month of one person.
+     */
     public function index(Request $request): Response
     {
         $filters = $request->validate([
-            'week' => ['nullable', 'date_format:Y-m-d'],
+            'view' => ['nullable', Rule::in(['week', 'day', 'person'])],
+            'date' => ['nullable', 'date_format:Y-m-d'],
             'location' => ['nullable', 'integer'],
+            'staff' => ['nullable', 'integer'],
         ]);
-        $monday = CarbonImmutable::parse($filters['week'] ?? today())->startOfWeek(CarbonImmutable::MONDAY);
+        $view = $filters['view'] ?? 'week';
+        $date = CarbonImmutable::parse($filters['date'] ?? today());
+        $monday = $date->startOfWeek(CarbonImmutable::MONDAY);
         $locationId = isset($filters['location']) ? (int) $filters['location'] : null;
+        $person = $view === 'person' ? $this->findPerson($filters['staff'] ?? null) : null;
 
-        $shifts = Shift::query()->inWeek($monday)->with(['staff.payRates.payType.paidBreakRules', 'attendanceRecord'])->orderBy('starts_at')->get();
-        $shiftsShown = $locationId ? $shifts->where('location_id', $locationId) : $shifts;
+        [$from, $to, $previous, $next] = match ($view) {
+            'day' => [$date, $date, $date->subDay(), $date->addDay()],
+            // Whole weeks, so each one's hours can be compared with the contracted hours.
+            'person' => [
+                $date->startOfMonth()->startOfWeek(CarbonImmutable::MONDAY),
+                $date->endOfMonth()->endOfWeek(CarbonImmutable::SUNDAY)->startOfDay(),
+                $date->startOfMonth()->subMonth(),
+                $date->startOfMonth()->addMonth(),
+            ],
+            default => [$monday, $monday->addDays(6), $monday->subWeek(), $monday->addWeek()],
+        };
 
-        $staff = Staff::query()
-            ->with(['locations', 'payRates'])
-            ->where(fn (Builder $query) => $query
-                ->whereIn('id', $shiftsShown->pluck('staff_id'))
-                ->orWhere(fn (Builder $query) => $query
-                    ->where('is_active', true)
-                    ->when($locationId, fn (Builder $query) => $query->whereRelation('locations', 'locations.id', $locationId))))
-            ->orderBy('name')
+        $shifts = Shift::query()
+            // The day before too, for a night shift that is still running on the day shown.
+            ->whereDate('day', '>=', $view === 'day' ? $from->subDay() : $from)
+            ->whereDate('day', '<=', $to)
+            ->when($view === 'day', fn (Builder $query) => $query->where('ends_at', '>', $from->startOfDay()->utc()))
+            ->when($view === 'person', fn (Builder $query) => $query->where('staff_id', $person?->id))
+            ->with(['staff.payHistory.payType.paidBreakRules', 'attendanceRecord'])
+            ->orderBy('starts_at')
             ->get();
-        $offDays = OffDay::query()
-            ->whereDate('day', '>=', $monday)
-            ->whereDate('day', '<=', $monday->addDays(6))
-            ->get()
-            ->groupBy('staff_id');
-
-        $publishedLocationIds = RotaWeek::query()->whereDate('starts_on', $monday)->pluck('location_id');
+        // One person's month shows everywhere they work.
+        $shiftsShown = $locationId && ! $person ? $shifts->where('location_id', $locationId) : $shifts;
+        $staff = $this->staffToShow($shiftsShown->pluck('staff_id')->push($person?->id)->all(), $person ? null : $locationId);
+        $offDays = OffDay::query()->whereDate('day', '>=', $from)->whereDate('day', '<=', $to)->get()->groupBy('staff_id');
 
         return Inertia::render('rota/index', [
-            'week' => [
-                'starts_on' => $monday->toDateString(),
-                'days' => array_map(fn (int $offset) => $monday->addDays($offset)->toDateString(), range(0, 6)),
-                'previous' => $monday->subWeek()->toDateString(),
-                'next' => $monday->addWeek()->toDateString(),
+            'view' => $view,
+            'period' => [
+                'date' => $date->toDateString(),
+                'week_starts_on' => $monday->toDateString(),
+                'previous' => $previous->toDateString(),
+                'next' => $next->toDateString(),
             ],
+            'weeks' => $this->describeWeeks($view === 'day' ? $monday : $from, $to, $person, $shifts),
             'today' => today()->toDateString(),
             'locationId' => $locationId,
-            'locations' => Location::query()
-                ->where('is_active', true)
-                ->orWhereIn('id', $shifts->pluck('location_id'))
-                ->orderBy('name')
-                ->get(['id', 'name', 'is_active'])
-                ->map(fn (Location $location) => [
-                    ...$location->only(['id', 'name', 'is_active']),
-                    'is_published' => $publishedLocationIds->contains($location->id),
-                    'draft_count' => $shifts->where('location_id', $location->id)->whereNull('published_at')->count(),
-                ]),
+            'staffId' => $person?->id,
+            'locations' => $this->describeLocations($monday, $shifts->pluck('location_id')->all()),
             'staff' => $staff->map(fn (Staff $person) => [
                 'id' => $person->id,
                 'name' => $person->name,
@@ -75,7 +84,7 @@ class RotaController extends Controller
                 'location_ids' => $person->locations->where('is_active', true)->pluck('id')->values(),
                 'contracted_minutes' => $person->payRateOn($monday)?->contracted_weekly_minutes,
                 // Across every location, even when one is chosen.
-                'planned_minutes' => $shifts->where('staff_id', $person->id)->sum($this->rotaService->plannedMinutes(...)),
+                'planned_minutes' => $shifts->where('staff_id', $person->id)->where('day', '>=', $from)->sum($this->rotaService->plannedMinutes(...)),
                 'off_days' => $offDays->get($person->id)?->map(fn (OffDay $offDay) => $offDay->day->toDateString())->values() ?? [],
             ]),
             'shifts' => $shiftsShown->values()->map(fn (Shift $shift) => [
@@ -149,6 +158,85 @@ class RotaController extends Controller
         $this->rotaService->publish($location, CarbonImmutable::parse($validated['week'])->startOfWeek(CarbonImmutable::MONDAY));
 
         return $this->backToRota("{$location->name} published.");
+    }
+
+    /**
+     * The person chosen, or the first active one.
+     */
+    private function findPerson(int|string|null $staffId): ?Staff
+    {
+        return Staff::query()
+            ->when($staffId, fn (Builder $query) => $query->whereKey($staffId), fn (Builder $query) => $query->where('is_active', true)->orderBy('name'))
+            ->with('payHistory.payType.payRates')
+            ->first();
+    }
+
+    /**
+     * Active staff, at one location if it is chosen, and anyone else who must be shown.
+     *
+     * @param  array<int, int|null>  $includedIds
+     * @return Collection<int, Staff>
+     */
+    private function staffToShow(array $includedIds, ?int $locationId): Collection
+    {
+        return Staff::query()
+            ->with(['locations', 'payHistory.payType.payRates'])
+            ->where(fn (Builder $query) => $query
+                ->whereIn('id', array_filter($includedIds))
+                ->orWhere(fn (Builder $query) => $query
+                    ->where('is_active', true)
+                    ->when($locationId, fn (Builder $query) => $query->whereRelation('locations', 'locations.id', $locationId))))
+            ->orderBy('name')
+            ->get();
+    }
+
+    /**
+     * The weeks shown. Hours are for one person, so they are empty when everyone is shown.
+     *
+     * @param  Collection<int, Shift>  $shifts
+     * @return list<array{starts_on: string, days: list<string>, planned_minutes: int|null, contracted_minutes: int|null}>
+     */
+    private function describeWeeks(CarbonImmutable $from, CarbonImmutable $to, ?Staff $person, Collection $shifts): array
+    {
+        $weeks = [];
+
+        for ($monday = $from; $monday->lte($to); $monday = $monday->addWeek()) {
+            $days = array_map(fn (int $offset) => $monday->addDays($offset)->toDateString(), range(0, 6));
+            $weeks[] = [
+                'starts_on' => $monday->toDateString(),
+                'days' => $days,
+                'planned_minutes' => $person
+                    ? $shifts->filter(fn (Shift $shift) => in_array($shift->day->toDateString(), $days, true))->sum($this->rotaService->plannedMinutes(...))
+                    : null,
+                'contracted_minutes' => $person?->payRateOn($monday)?->contracted_weekly_minutes,
+            ];
+        }
+
+        return $weeks;
+    }
+
+    /**
+     * Whether each location's week is published, and how many drafts it has.
+     *
+     * @param  array<int, int>  $includedIds  shown even if inactive, because shifts are there
+     * @return \Illuminate\Support\Collection<int, covariant array<string, mixed>>
+     */
+    private function describeLocations(CarbonImmutable $monday, array $includedIds): \Illuminate\Support\Collection
+    {
+        $publishedIds = RotaWeek::query()->whereDate('starts_on', $monday)->pluck('location_id');
+        $draftLocationIds = Shift::query()->inWeek($monday)->whereNull('published_at')->pluck('location_id');
+
+        return Location::query()
+            ->where('is_active', true)
+            ->orWhereIn('id', $includedIds)
+            ->orderBy('name')
+            ->get(['id', 'name', 'is_active'])
+            ->toBase()
+            ->map(fn (Location $location) => [
+                ...$location->only(['id', 'name', 'is_active']),
+                'is_published' => $publishedIds->contains($location->id),
+                'draft_count' => $draftLocationIds->filter(fn (int $id) => $id === $location->id)->count(),
+            ]);
     }
 
     /**

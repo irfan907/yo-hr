@@ -103,33 +103,41 @@ class DatabaseSeeder extends Seeder
     private function addStaff(): array
     {
         $startedOn = CarbonImmutable::today()->startOfMonth()->subMonths(2);
+        $noAmounts = array_fill_keys(PayRate::AMOUNTS, null);
         $payTypes = [];
 
-        foreach ([['Hourly, unpaid breaks', PayKind::Hourly, 0], ['Hourly, 30 minutes paid break', PayKind::Hourly, 30], ['Manager', PayKind::SalaryOvertime, 0], ['Office', PayKind::FixedSalary, 0]] as [$name, $kind, $breakMinutes]) {
+        foreach ([
+            ['Team member', PayKind::Hourly, 0, ['hourly_rate_pence' => 1250]],
+            ['Barista', PayKind::Hourly, 0, ['hourly_rate_pence' => 1275]],
+            ['Senior barista, 30 minutes paid break', PayKind::Hourly, 30, ['hourly_rate_pence' => 1450]],
+            ['Night porter', PayKind::Hourly, 0, ['hourly_rate_pence' => 1525]],
+            ['Manager', PayKind::SalaryOvertime, 0, ['yearly_salary_pence' => 3200000, 'contracted_weekly_minutes' => 2400, 'overtime_rate_pence' => 1800]],
+            ['Office', PayKind::FixedSalary, 0, ['yearly_salary_pence' => 2900000]],
+        ] as [$name, $kind, $breakMinutes, $amounts]) {
             $payTypes[] = $payType = PayType::query()->create(['name' => $name, 'kind' => $kind]);
+            $this->staffService->setAmounts($payType, [...$noAmounts, ...$amounts], $startedOn);
             $this->staffService->setPaidBreakMinutes($payType, $breakMinutes, $startedOn);
         }
 
-        [$unpaidBreaks, $paidBreak, $manager, $office] = $payTypes;
+        [$teamMember, $barista, $seniorBarista, $nightPorter, $manager, $office] = $payTypes;
         $people = [
-            ['Sam Shaw', 'Barista', [$this->highStreet], ['pay_type_id' => $unpaidBreaks->id, 'hourly_rate_pence' => 1275]],
-            ['Priya Patel', 'Barista', [$this->highStreet, $this->stationRoad], ['pay_type_id' => $paidBreak->id, 'hourly_rate_pence' => 1450]],
-            ['Morgan Miles', 'Manager', [$this->highStreet, $this->stationRoad], ['pay_type_id' => $manager->id, 'yearly_salary_pence' => 3200000, 'contracted_weekly_minutes' => 2400, 'overtime_rate_pence' => 1800]],
-            ['Alex Reed', 'Office manager', [$this->stationRoad], ['pay_type_id' => $office->id, 'yearly_salary_pence' => 2900000]],
-            ['Jordan Lee', 'Night porter', [$this->stationRoad], ['pay_type_id' => $unpaidBreaks->id, 'hourly_rate_pence' => 1525]],
-            ['Casey Brown', 'Kitchen assistant', [$this->highStreet], ['pay_type_id' => $unpaidBreaks->id, 'hourly_rate_pence' => 1250]],
+            ['Sam Shaw', 'Barista', [$this->highStreet], $barista],
+            ['Priya Patel', 'Barista', [$this->highStreet, $this->stationRoad], $seniorBarista],
+            ['Morgan Miles', 'Manager', [$this->highStreet, $this->stationRoad], $manager],
+            ['Alex Reed', 'Office manager', [$this->stationRoad], $office],
+            ['Jordan Lee', 'Night porter', [$this->stationRoad], $nightPorter],
+            ['Casey Brown', 'Kitchen assistant', [$this->highStreet], $teamMember],
         ];
-        $noAmounts = array_fill_keys(PayRate::PAY_FIELDS, null);
         $staff = [];
         $logins = [];
 
-        foreach ($people as [$name, $role, $locations, $pay]) {
+        foreach ($people as [$name, $role, $locations, $payType]) {
             $person = $this->staffService->add([
                 'name' => $name,
                 'email' => Str::slug($name, '.').'@example.com',
                 'job_role' => $role,
                 'start_date' => $startedOn,
-            ], array_column($locations, 'id'), [...$noAmounts, ...$pay]);
+            ], array_column($locations, 'id'), $payType);
             $person->forceFill(['password' => Hash::make(self::PASSWORD), 'joined_at' => $startedOn])->save();
             $logins[] = [$name, $person->email, $this->loginService->createPin($person)];
             $staff[$name] = $person;
@@ -141,7 +149,7 @@ class DatabaseSeeder extends Seeder
             'email' => 'robin.hart@example.com',
             'job_role' => 'Barista',
             'start_date' => $this->thisMonday->addWeek(),
-        ], [$this->highStreet->id], [...$noAmounts, 'pay_type_id' => $unpaidBreaks->id, 'hourly_rate_pence' => 1250]);
+        ], [$this->highStreet->id], $teamMember);
 
         $this->command->table(['Staff', 'Email for the app', 'Kiosk PIN'], $logins);
 

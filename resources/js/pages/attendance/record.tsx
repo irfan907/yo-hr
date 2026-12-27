@@ -24,6 +24,9 @@ import { show as showPhoto } from '@/routes/attendance-photos';
 
 type RecordDetails = AttendanceRow & {
     id: number;
+    /** Empty on older records. */
+    clocked_in_with: string | null;
+    clocked_out_with: string | null;
     clocked_in_input: string;
     clocked_out_input: string | null;
     break_inputs: { start: string; end: string }[];
@@ -180,6 +183,15 @@ export default function Record({
                 record.clocked_out,
                 record.ends_next_day,
             ),
+        ],
+        [
+            'Recorded with',
+            [
+                record.clocked_in_with && `In: ${record.clocked_in_with}`,
+                record.clocked_out_with && `Out: ${record.clocked_out_with}`,
+            ]
+                .filter(Boolean)
+                .join(', ') || 'Not known',
         ],
         [
             'Breaks',

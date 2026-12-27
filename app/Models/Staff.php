@@ -30,7 +30,7 @@ use Laravel\Sanctum\HasApiTokens;
  * @property string|null $kiosk_pin_hash null if they can't clock in on a kiosk
  * @property bool $can_use_kiosk_mode whether they can turn a tablet into a kiosk
  * @property-read Collection<int, Location> $locations
- * @property-read Collection<int, PayRate> $payRates
+ * @property-read Collection<int, StaffPayType> $payHistory
  */
 #[Fillable(['name', 'email', 'phone', 'job_role', 'start_date', 'left_on', 'is_active'])]
 #[Hidden(['password', 'invite_token_hash', 'kiosk_pin_hash'])]
@@ -52,20 +52,30 @@ class Staff extends Authenticatable
     }
 
     /**
-     * @return HasMany<PayRate, $this>
+     * @return HasMany<StaffPayType, $this>
      */
-    public function payRates(): HasMany
+    public function payHistory(): HasMany
     {
-        return $this->hasMany(PayRate::class)->orderBy('starts_on');
+        return $this->hasMany(StaffPayType::class)->orderBy('starts_on');
     }
 
     /**
      * The first line of pay history also covers any day before it started.
      */
+    public function payTypeOn(CarbonInterface $day): ?PayType
+    {
+        $line = $this->payHistory->last(fn (StaffPayType $line) => $line->starts_on->toDateString() <= $day->toDateString())
+            ?? $this->payHistory->first();
+
+        return $line?->payType;
+    }
+
+    /**
+     * The amounts of the pay type they are on that day.
+     */
     public function payRateOn(CarbonInterface $day): ?PayRate
     {
-        return $this->payRates->last(fn (PayRate $rate) => $rate->starts_on->toDateString() <= $day->toDateString())
-            ?? $this->payRates->first();
+        return $this->payTypeOn($day)?->rateOn($day);
     }
 
     public function inviteStatus(): InviteStatus

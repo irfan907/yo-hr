@@ -18,6 +18,8 @@ function validBusinessSettings(array $changes = []): array
         'late_after_minutes' => 10,
         'earliest_clock_in_minutes' => 20,
         'missed_clock_out_minutes' => 90,
+        'auto_approves_records' => true,
+        'takes_kiosk_photos' => false,
         ...$changes,
     ];
 }

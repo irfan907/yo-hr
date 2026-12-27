@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property bool $is_active
  * @property-read Collection<int, PaidBreakRule> $paidBreakRules
  * @property-read Collection<int, PayRate> $payRates
+ * @property-read Collection<int, StaffPayType> $staffLines
  */
 #[Fillable(['name', 'kind', 'is_active'])]
 class PayType extends Model
@@ -36,7 +37,26 @@ class PayType extends Model
      */
     public function payRates(): HasMany
     {
-        return $this->hasMany(PayRate::class);
+        return $this->hasMany(PayRate::class)->orderBy('starts_on')->chaperone('payType');
+    }
+
+    /**
+     * Everyone who is, was or will be on this pay type.
+     *
+     * @return HasMany<StaffPayType, $this>
+     */
+    public function staffLines(): HasMany
+    {
+        return $this->hasMany(StaffPayType::class);
+    }
+
+    /**
+     * The first amounts also cover any day before they started.
+     */
+    public function rateOn(CarbonInterface $day): ?PayRate
+    {
+        return $this->payRates->last(fn (PayRate $rate) => $rate->starts_on->toDateString() <= $day->toDateString())
+            ?? $this->payRates->first();
     }
 
     /**

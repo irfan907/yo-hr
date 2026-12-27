@@ -2,10 +2,14 @@
 
 namespace App\Modules\Attendance;
 
+use App\Enums\ClockMethod;
+use App\Enums\RequestStatus;
 use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
+use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
 use App\Models\Shift;
+use App\Models\StaffRequest;
 use App\Modules\Pay\PayService;
 use App\Notifications\StaffAlert;
 use Carbon\CarbonImmutable;
@@ -104,6 +108,29 @@ class RecordService
         $this->saveWithLog($record, 'record approved', null);
     }
 
+    /**
+     * For someone who has just clocked out, if the owner turned automatic approval on.
+     * An allowed early clock-in is approved too, without counting the early minutes, as before any answer.
+     * Anything else with a flag, a waiting request or no planned shift still waits for the owner.
+     */
+    public function approveIfNothingToCheck(AttendanceRecord $record): void
+    {
+        $hasRequest = StaffRequest::query()->where('attendance_record_id', $record->id)->where('status', RequestStatus::Waiting)->exists();
+        $earlyMinutes = $record->earlyMinutes();
+
+        // More than the limit is possible when the shift was moved after they clocked in.
+        if ($earlyMinutes > 0 && $earlyMinutes <= BusinessSetting::current()->earliest_clock_in_minutes) {
+            $record->counts_early_start ??= false;
+        }
+
+        if (! $hasRequest && $this->attendanceService->canApproveFromList($record)) {
+            $record->fill(['approved_at' => now()]);
+            $this->saveWithLog($record, 'record approved automatically', null);
+        } else {
+            $record->discardChanges();
+        }
+    }
+
     public function reopen(AttendanceRecord $record, string $reason): void
     {
         if (! $record->approved_at) {
@@ -132,7 +159,7 @@ class RecordService
     public function rejectClockOut(AttendanceRecord $record, ?string $reason): void
     {
         $this->refuseIfLocked($record);
-        $record->fill(['clocked_out_at' => null, 'is_clock_out_provisional' => false]);
+        $record->fill(['clocked_out_at' => null, 'clocked_out_with' => null, 'is_clock_out_provisional' => false]);
         $this->saveWithLog($record, 'clock-out rejected', $reason);
     }
 
@@ -179,11 +206,11 @@ class RecordService
 
         // The owner has now set these times, so nothing about them is waiting any more.
         if ($record->isDirty('clocked_in_at')) {
-            $record->fill(['is_clock_in_provisional' => false, 'counts_early_start' => null]);
+            $record->fill(['clocked_in_with' => ClockMethod::Owner, 'is_clock_in_provisional' => false, 'counts_early_start' => null]);
         }
 
         if ($record->isDirty('clocked_out_at')) {
-            $record->fill(['is_clock_out_provisional' => false, 'is_open' => null]);
+            $record->fill(['clocked_out_with' => ClockMethod::Owner, 'is_clock_out_provisional' => false, 'is_open' => null]);
             // A break left running keeps its missing end, for the owner to add.
             $record->breaks()->update(['is_open' => null]);
         }

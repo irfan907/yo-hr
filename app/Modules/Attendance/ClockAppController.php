@@ -2,6 +2,7 @@
 
 namespace App\Modules\Attendance;
 
+use App\Enums\ClockMethod;
 use App\Http\Controllers\Controller;
 use App\Models\Staff;
 use App\Modules\Business\TestTools;
@@ -24,14 +25,14 @@ class ClockAppController extends Controller
     public function clockIn(Request $request, #[CurrentUser('staff')] Staff $staff): JsonResponse
     {
         $request->validate(['without_shift' => ['boolean']]);
-        $this->clockService->clockIn($staff, $this->validatePosition($request), $request->boolean('without_shift'));
+        $this->clockService->clockIn($staff, $this->validatePosition($request), $request->boolean('without_shift'), ClockMethod::App);
 
         return $this->show($staff);
     }
 
     public function clockOut(Request $request, #[CurrentUser('staff')] Staff $staff): JsonResponse
     {
-        $this->clockService->clockOut($staff, $this->validatePosition($request));
+        $this->clockService->clockOut($staff, $this->validatePosition($request), ClockMethod::App);
 
         return $this->show($staff);
     }

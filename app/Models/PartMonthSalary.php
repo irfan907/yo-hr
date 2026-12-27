@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * The salary the owner entered for a month someone started or left partway through.
+ * The salary the owner entered for a month someone started, left or changed pay type partway through.
  *
  * @property int $id
  * @property int $staff_id

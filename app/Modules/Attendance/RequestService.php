@@ -2,6 +2,7 @@
 
 namespace App\Modules\Attendance;
 
+use App\Enums\ClockMethod;
 use App\Enums\RequestStatus;
 use App\Enums\RequestType;
 use App\Models\AttendanceRecord;
@@ -142,6 +143,7 @@ class RequestService
             // While the shift is running they can still clock out themselves.
             'is_open' => $shift->ends_at->isFuture() && ! $this->clockService->isClockedIn($shift->staff) ? true : null,
             'clocked_in_at' => $this->timeNear($shift->day, $time, $shift->starts_at),
+            'clocked_in_with' => ClockMethod::Owner,
         ]);
         ChangeLog::record($record, 'record added', null, ['clocked_in_at' => $record->getAttributes()['clocked_in_at']], $reason);
         $this->payService->clearOvertimeApproval($record);

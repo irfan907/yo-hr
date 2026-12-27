@@ -15,7 +15,7 @@ class StaffLoginService
 {
     public const INVITE_DAYS = 7;
 
-    private const PIN_LENGTH = 6;
+    public const PIN_LENGTH = 6;
 
     /**
      * A new invite replaces the old one, which stops working.
@@ -140,18 +140,25 @@ class StaffLoginService
     /**
      * Lets someone clock in on a kiosk. A new PIN replaces the old one.
      *
+     * @param  string|null  $pin  the owner's choice, or null for a random one
      * @return string the PIN, which is not saved and can't be shown again
      */
-    public function createPin(Staff $staff): string
+    public function createPin(Staff $staff, ?string $pin = null): string
     {
         if (! $staff->is_active) {
             throw ValidationException::withMessages(['pin' => 'Activate this person first.']);
         }
 
         // The PIN alone says who someone is, so no two people can have the same one.
-        do {
+        $isTaken = fn (string $pin) => Staff::query()->whereKeyNot($staff->id)->where('kiosk_pin_hash', $this->hashPin($pin))->exists();
+
+        if ($pin !== null && $isTaken($pin)) {
+            throw ValidationException::withMessages(['pin' => 'Someone else has this PIN. Choose another.']);
+        }
+
+        while ($pin === null || $isTaken($pin)) {
             $pin = str_pad((string) random_int(0, 10 ** self::PIN_LENGTH - 1), self::PIN_LENGTH, '0', STR_PAD_LEFT);
-        } while (Staff::query()->where('kiosk_pin_hash', $this->hashPin($pin))->exists());
+        }
 
         $staff->forceFill(['kiosk_pin_hash' => $this->hashPin($pin)])->save();
 
