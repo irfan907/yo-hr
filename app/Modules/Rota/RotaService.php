@@ -226,9 +226,14 @@ class RotaService
         return DB::transaction(function () use ($location, $monday) {
             $week = RotaWeek::query()->where('location_id', $location->id)->whereDate('starts_on', $monday)->first()
                 ?? new RotaWeek(['location_id' => $location->id, 'starts_on' => $monday]);
-            $week->fill(['published_at' => now()])->save();
-
             $drafts = Shift::query()->inWeek($monday)->where('location_id', $location->id)->whereNull('published_at')->with('staff')->get();
+
+            // The second half of a double-click.
+            if ($week->exists && $drafts->isEmpty()) {
+                return $drafts;
+            }
+
+            $week->fill(['published_at' => now()])->save();
             $drafts->each->update(['published_at' => now()]);
             ChangeLog::record($week, 'rota published', null, ['week_of' => $monday->format('D j M Y'), 'new_shifts' => $drafts->count()], locationId: $location->id);
 

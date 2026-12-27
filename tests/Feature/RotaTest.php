@@ -471,3 +471,17 @@ test('a copied shift that clashes with another location is skipped without its d
 
     $this->post(route('rota.copy', $high), ['week' => '2026-12-28'])->assertInertiaFlash('copyResult.skipped', ['Tue 29 Dec, 09:00 to 17:00: Sam Shaw already has a shift at that time.']);
 });
+
+test('publishing a week twice with nothing new does nothing the second time', function () {
+    makeShift(makeStaff(), changes: ['published_at' => null]);
+    $publish = fn () => $this->post(route('rota.publish'), ['week' => '2026-12-28'])->assertSessionHasNoErrors();
+    $logs = fn () => ChangeLog::query()->where('action', 'rota published')->count();
+
+    $publish();
+    $publish();
+    expect($logs())->toBe(1);
+
+    makeShift(Staff::query()->sole(), '2026-12-30 09:00', '2026-12-30 17:00', ['published_at' => null]);
+    $publish();
+    expect($logs())->toBe(2);
+});
