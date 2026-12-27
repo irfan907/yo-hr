@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\PayKind;
 use App\Models\OffDay;
 use App\Models\Shift;
 use App\Models\Staff;
@@ -57,11 +58,11 @@ test('a night shift ends the next day and belongs to the day it starts', functio
         ->and($shift->day->toDateString())->toBe('2027-01-03')
         ->and($shift->ends_at->format('Y-m-d H:i'))->toBe('2027-01-04 06:00');
 
-    $this->get(route('rota.index', ['week' => '2026-12-28']))->assertInertia(fn (Assert $page) => $page
+    $this->get(route('rota.index', ['date' => '2026-12-28']))->assertInertia(fn (Assert $page) => $page
         ->has('shifts', 1)
         ->where('shifts.0.is_overnight', true)
         ->where('staff.0.planned_minutes', 450));
-    $this->get(route('rota.index', ['week' => '2027-01-04']))->assertInertia(fn (Assert $page) => $page->has('shifts', 0));
+    $this->get(route('rota.index', ['date' => '2027-01-04']))->assertInertia(fn (Assert $page) => $page->has('shifts', 0));
 });
 
 test('a night shift counts the time that really passes when the clocks change', function (string $day, int $hours, string $savedStart) {
@@ -179,7 +180,7 @@ test('copied shifts keep their local time when the clocks change', function () {
 });
 
 test('planned hours cover every location and take off only unpaid breaks', function () {
-    $staff = makeStaff('Sam Shaw', ['pay_type_id' => makePayType(paidBreakMinutes: 20)->id, 'hourly_rate_pence' => 1200], makeLocation('High Street'));
+    $staff = makeStaff('Sam Shaw', makePayType(paidBreakMinutes: 20), makeLocation('High Street'));
     $station = makeLocation('Station Road');
     $staff->locations()->attach($station);
     $this->post(route('shifts.store'), shiftInput($staff));
@@ -290,4 +291,46 @@ test('copied shifts stay drafts in a published week until it is published again'
 
 test('an owner session cannot open the staff app calendar', function () {
     $this->getJson('/api/rota')->assertUnauthorized();
+});
+
+test('the day view has that day and night shifts still running from the day before', function () {
+    $sam = makeStaff('Sam Shaw');
+    $jordan = makeStaff('Jordan Lee');
+    $day = makeShift($sam, '2026-12-29 09:00', '2026-12-29 17:00');
+    $night = makeShift($jordan, '2026-12-28 22:00', '2026-12-29 06:00');
+    makeShift($sam, '2026-12-28 09:00', '2026-12-28 17:00');
+    makeShift($sam, '2026-12-30 09:00', '2026-12-30 17:00');
+
+    $this->get(route('rota.index', ['view' => 'day', 'date' => '2026-12-29']))->assertInertia(fn (Assert $page) => $page
+        ->where('period.previous', '2026-12-28')
+        ->where('period.next', '2026-12-30')
+        ->where('shifts', fn ($shifts) => $shifts->pluck('id')->all() === [$night->id, $day->id])
+        // The night shift's hours belong to the day before.
+        ->where('staff', fn ($staff) => $staff->pluck('planned_minutes', 'name')->all() === ['Jordan Lee' => 0, 'Sam Shaw' => 450]));
+});
+
+test('the person view has one person’s whole weeks for a month, at every location', function () {
+    $high = makeLocation('High Street');
+    $sam = makeStaff('Sam Shaw', makePayType(PayKind::SalaryOvertime), $high);
+    $sam->locations()->attach($station = makeLocation('Station Road'));
+    makeShift($sam, '2026-12-01 09:00', '2026-12-01 17:00');
+    makeShift($sam, '2027-01-03 09:00', '2027-01-03 17:00', ['location_id' => $station->id]);
+    makeShift($sam, '2027-01-04 09:00', '2027-01-04 17:00');
+    makeShift(makeStaff('Priya Patel'), '2026-12-02 09:00', '2026-12-02 17:00');
+
+    $this->get(route('rota.index', ['view' => 'person', 'staff' => $sam->id, 'date' => '2026-12-29', 'location' => $high->id]))->assertInertia(fn (Assert $page) => $page
+        ->where('staffId', $sam->id)
+        ->where('period.previous', '2026-11-01')
+        ->where('period.next', '2027-01-01')
+        ->has('weeks', 5)
+        ->where('weeks.0.starts_on', '2026-11-30')
+        ->where('weeks.0.planned_minutes', 450)
+        ->where('weeks.0.contracted_minutes', 2400)
+        ->where('weeks.4.planned_minutes', 450)
+        ->has('shifts', 2)
+        // Everyone is listed, to choose someone else.
+        ->has('staff', 2));
+
+    // Without a choice, the first person by name.
+    $this->get(route('rota.index', ['view' => 'person']))->assertInertia(fn (Assert $page) => $page->where('staffId', Staff::firstWhere('name', 'Priya Patel')->id));
 });
