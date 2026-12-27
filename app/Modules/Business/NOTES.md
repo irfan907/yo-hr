@@ -22,17 +22,18 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 - The currency starts as GBP and can be changed. It only changes how amounts are labelled; nothing is converted.
 - The timezone is Laravel's `config('app.timezone')`, not a setting on this screen.
 - A location has a name, address, point on the map and clock-in distance (starts at 100 metres, 10 to 5,000 allowed).
-- Locations are deactivated, never deleted, and can be activated again.
+- Locations are deactivated, never deleted, and can be activated again. Deactivating one names the staff who work at no other active location.
+- A location's History page shows who changed it or its rota, newest first, up to 200 changes.
 
 ## Files
 
 - BusinessSettingsController.php: the brand and attendance settings screen
-- LocationsController.php: the locations screen
+- LocationsController.php: the locations screen and each location's history
 - BackupService.php: backs up and restores, used by the commands in app/Console/Commands
 - TestTools.php, TestToolsController.php: pretend another time or place on a test copy
 - Models: BusinessSetting, Location
 - Currency list: app/Enums/Currency.php
-- Pages: resources/js/pages/business/settings.tsx, resources/js/pages/business/locations.tsx
+- Pages: resources/js/pages/business/settings.tsx, resources/js/pages/business/locations.tsx, resources/js/pages/business/location-history.tsx
 - Menu: resources/js/components/app-sidebar.tsx
 - Shared card layouts: section-card.tsx and summary-cards.tsx in resources/js/components
 - Light and dark switch: resources/js/components/appearance-menu.tsx
@@ -65,6 +66,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 
 ## Decisions
 
+- `BusinessSetting::current()` is read once in each request or job (a scoped binding in AppServiceProvider), and again after it is saved.
 - Only two-decimal currencies are offered, because money is stored in hundredths.
 - The map uses Leaflet with OpenStreetMap, approved by the owner. It needs no API key.
 - The place search uses OpenStreetMap's free Nominatim service, straight from the browser. Its rules forbid searching on every key press, so it waits for Search or Enter.

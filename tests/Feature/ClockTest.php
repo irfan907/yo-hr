@@ -206,3 +206,52 @@ test('a person can still clock out late', function () {
     $this->travelTo('2026-12-29 20:10');
     clock('clock-out', $this->sam)->assertOk()->assertJsonPath('record.clocked_out', '20:10');
 });
+
+test('someone covering at another of their locations is recorded there, without a shift', function () {
+    $stationRoad = makeLocation('Station Road');
+    $stationRoad->update(['latitude' => 51.53]);
+    $this->sam->locations()->attach($stationRoad);
+    $shift = makeShift($this->sam);
+
+    clock('clock-in', $this->sam, at: $stationRoad)->assertOk()->assertJsonPath('record.location', 'Station Road')->assertJsonPath('record.shift', null);
+    expect(AttendanceRecord::sole()->shift_id)->toBeNull();
+
+    // Their own shift can still be started afterwards.
+    $this->travelTo('2026-12-29 12:00');
+    clock('clock-out', $this->sam, at: $stationRoad)->assertOk();
+    clock('clock-in', $this->sam)->assertOk()->assertJsonPath('record.location', 'High Street');
+    expect(AttendanceRecord::query()->firstWhere('is_open', true)->shift_id)->toBe($shift->id);
+});
+
+test('covering never replaces a shift the person might be at', function (int $metresFromShift, int $accuracy, string $problem) {
+    $nextDoor = makeLocation('Next Door');
+    $nextDoor->update(['latitude' => $this->location->latitude + 180 / 111195]);
+    $this->sam->locations()->attach($nextDoor);
+    makeShift($this->sam);
+
+    clock('clock-in', $this->sam, $metresFromShift, ['accuracy' => $accuracy])->assertJsonValidationErrorFor($problem);
+    expect(AttendanceRecord::count())->toBe(0);
+})->with([
+    'the phone could still be at the shift' => [130, 60, 'too_far'],
+    'near neither location' => [400, 10, 'too_far'],
+]);
+
+test('covering needs a location the person is assigned to', function () {
+    $stationRoad = makeLocation('Station Road');
+    $stationRoad->update(['latitude' => 51.53]);
+    makeShift($this->sam);
+
+    clock('clock-in', $this->sam, at: $stationRoad)->assertJsonValidationErrorFor('too_far');
+});
+
+test('a forgotten clock-out does not stop someone covering elsewhere', function () {
+    $stationRoad = makeLocation('Station Road');
+    $stationRoad->update(['latitude' => 51.53]);
+    $this->sam->locations()->attach($stationRoad);
+    makeShift($this->sam);
+    makeShift($this->sam, '2026-12-30 09:00', '2026-12-30 17:00');
+    clock('clock-in', $this->sam);
+
+    $this->travelTo('2026-12-30 09:00');
+    clock('clock-in', $this->sam, at: $stationRoad)->assertJsonPath('record.clocked_in', '09:00')->assertJsonPath('record.location', 'Station Road');
+});

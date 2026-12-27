@@ -13,6 +13,7 @@ use Illuminate\Support\Carbon;
  *
  * @property int $id
  * @property int|null $user_id
+ * @property int|null $location_id the location whose History page shows it
  * @property string $action
  * @property array<string, mixed>|null $old_values
  * @property array<string, mixed>|null $new_values
@@ -20,7 +21,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon $created_at
  * @property-read User|null $user
  */
-#[Fillable(['user_id', 'action', 'old_values', 'new_values', 'reason'])]
+#[Fillable(['user_id', 'location_id', 'action', 'old_values', 'new_values', 'reason'])]
 class ChangeLog extends Model
 {
     public const UPDATED_AT = null;
@@ -29,10 +30,11 @@ class ChangeLog extends Model
      * @param  array<string, mixed>|null  $old
      * @param  array<string, mixed>|null  $new
      */
-    public static function record(Model $subject, string $action, ?array $old, ?array $new, ?string $reason = null): self
+    public static function record(Model $subject, string $action, ?array $old, ?array $new, ?string $reason = null, ?int $locationId = null): self
     {
         $log = new self([
             'user_id' => auth('web')->id(),
+            'location_id' => $locationId,
             'action' => $action,
             'old_values' => $old,
             'new_values' => $new,

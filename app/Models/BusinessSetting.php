@@ -36,12 +36,19 @@ class BusinessSetting extends Model
         'takes_kiosk_photos' => true,
     ];
 
+    protected static function booted(): void
+    {
+        // So current() never returns the settings from before a change.
+        static::saved(fn () => app()->forgetInstance(self::class));
+    }
+
     /**
      * The one settings row, or the starting values if nothing has been saved yet.
+     * It is read once in each request or job, because every attendance record needs it.
      */
     public static function current(): self
     {
-        return self::query()->first() ?? new self(['brand_name' => config('app.name')]);
+        return app(self::class);
     }
 
     public function logoUrl(): ?string

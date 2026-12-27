@@ -23,6 +23,12 @@ The owner plans shifts for the week, marks people Off, copies last week, and pub
 - Overlaps for the same person, across all locations, show a warning but can still be saved.
 - Copy last week keeps the same local times. It skips inactive staff and locations, Off days and overlaps, and lists them.
 
+## History
+
+- Adding, changing, removing and copying shifts, and publishing, are saved in the change log with the location. Business shows them on the location's History page.
+- A shift moved to another location is removed in one history and added in the other.
+- Off days are not in the history yet.
+
 ## Notifications
 
 - Publishing tells each person with a newly visible shift, once. Publishing again tells only people with new shifts.

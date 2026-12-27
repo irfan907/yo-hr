@@ -1,4 +1,4 @@
-import { Form, Head } from '@inertiajs/react';
+import { Form, Head, Link } from '@inertiajs/react';
 import L from 'leaflet';
 import markerIconRetina from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
@@ -9,6 +9,7 @@ import type { ClipboardEvent } from 'react';
 import LocationsController from '@/actions/App/Modules/Business/LocationsController';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,7 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { index } from '@/routes/locations';
+import { history, index } from '@/routes/locations';
 
 type Location = {
     id: number;
@@ -32,6 +33,8 @@ type Location = {
     longitude: number;
     clock_in_distance_metres: number;
     is_active: boolean;
+    /** Active staff who work at no other active location. */
+    only_location_of: string[];
 };
 
 // Where the map opens before a point is chosen: the whole UK.
@@ -493,6 +496,14 @@ export default function Locations({ locations }: { locations: Location[] }) {
                                     >
                                         Edit
                                     </Button>
+                                    <Button variant="outline" size="sm" asChild>
+                                        <Link
+                                            href={history(location.id)}
+                                            aria-label={`History of ${location.name}`}
+                                        >
+                                            History
+                                        </Link>
+                                    </Button>
                                     {location.is_active ? (
                                         <Button
                                             variant="outline"
@@ -570,6 +581,19 @@ export default function Locations({ locations }: { locations: Location[] }) {
                             activate it again.
                         </DialogDescription>
                     </DialogHeader>
+                    {deactivating &&
+                        deactivating.only_location_of.length > 0 && (
+                            <Alert>
+                                <AlertTitle>
+                                    Some staff work only here
+                                </AlertTitle>
+                                <AlertDescription>
+                                    They stay active but can’t clock in until
+                                    you give them another location:{' '}
+                                    {deactivating.only_location_of.join(', ')}.
+                                </AlertDescription>
+                            </Alert>
+                        )}
                     {deactivating && (
                         <Form
                             {...LocationsController.updateStatus.form(

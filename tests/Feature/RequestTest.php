@@ -151,3 +151,13 @@ test('staff see only their own requests', function () {
     auth()->shouldUse('web');
     $this->put(route('requests.update', StaffRequest::sole()), ['decision' => 'accept'])->assertRedirect(route('login'));
 });
+
+test('a location request can name another of their locations than the shift’s', function () {
+    $second = makeLocation('Station Road');
+    $this->sam->locations()->attach($second);
+    makeShift($this->sam);
+    $this->travelTo('2026-12-29 09:00');
+
+    $this->actingAs($this->sam, 'staff')->postJson('/api/requests/location', ['action' => 'clock-in', 'location_id' => $second->id])
+        ->assertOk()->assertJsonPath('record.location', 'Station Road')->assertJsonPath('record.shift', null);
+});

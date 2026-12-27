@@ -9,6 +9,7 @@ use App\Models\AttendanceRecord;
 use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
 use App\Models\Shift;
+use App\Models\Staff;
 use App\Models\StaffRequest;
 use App\Modules\Pay\PayService;
 use App\Notifications\StaffAlert;
@@ -69,6 +70,14 @@ class RecordService
 
         if ($shift?->attendanceRecord()->exists()) {
             throw ValidationException::withMessages(['clocked_in' => 'This shift already has a record.']);
+        }
+
+        if ($shift && $shift->location_id !== $who['location_id']) {
+            throw ValidationException::withMessages(['location_id' => "This shift is at {$shift->location->name}."]);
+        }
+
+        if (! $shift && Staff::query()->whereKey($who['staff_id'])->whereRelation('locations', 'locations.id', $who['location_id'])->doesntExist()) {
+            throw ValidationException::withMessages(['location_id' => 'This person is not assigned to this location.']);
         }
 
         return DB::transaction(function () use ($who, $times, $shift) {

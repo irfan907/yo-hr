@@ -276,3 +276,17 @@ test('a time the owner enters is marked as theirs', function () {
 
     expect($record->refresh()->clocked_in_with)->toBe(ClockMethod::Owner)->and($record->clocked_out_with)->toBe(ClockMethod::Kiosk);
 });
+
+test('an added record must be at the shift’s location, or one the person is assigned to', function () {
+    $shift = makeShift($this->sam);
+    $other = makeLocation('Station Road');
+    $input = ['staff_id' => $this->sam->id, 'location_id' => $other->id, ...times()];
+
+    $this->post(route('records.store'), [...$input, 'shift_id' => $shift->id])->assertSessionHasErrors(['location_id' => 'This shift is at High Street.']);
+    $this->post(route('records.store'), $input)->assertSessionHasErrors(['location_id' => 'This person is not assigned to this location.']);
+    expect(AttendanceRecord::count())->toBe(0);
+
+    $this->sam->locations()->attach($other);
+    $this->post(route('records.store'), $input)->assertSessionHasNoErrors();
+    expect(AttendanceRecord::sole()->location_id)->toBe($other->id);
+});

@@ -5,6 +5,7 @@ use App\Enums\RecordStatus;
 use App\Models\AttendanceRecord;
 use App\Models\User;
 use App\Modules\Attendance\AttendanceService;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function () {
@@ -117,3 +118,22 @@ test('a night shift from yesterday stays on today after midnight', function () {
     $this->get(route('home'))->assertInertia(fn (Assert $page) => $page->has('groups.working', 1)->has('toCheck', 0));
     $this->get(route('home', ['location' => $other->id]))->assertInertia(fn (Assert $page) => $page->has('groups.working', 0));
 });
+
+test('more people do not mean more database queries', function (string $route) {
+    $countQueries = function () use ($route) {
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->get(route($route, ['date' => '2026-12-29']))->assertOk();
+
+        return count(DB::getQueryLog());
+    };
+    $addPeople = fn (int $from, int $to) => array_map(fn (int $number) => makeRecord(makeShift(makeStaff("Person {$number}")), '2026-12-29 09:00', '2026-12-29 17:00'), range($from, $to));
+
+    $addPeople(1, 2);
+    // The first request also reads the settings.
+    $countQueries();
+    $withFew = $countQueries();
+    $addPeople(3, 10);
+
+    expect($countQueries())->toBe($withFew);
+})->with(['Today' => 'home', 'Attendance' => 'attendance.index']);
