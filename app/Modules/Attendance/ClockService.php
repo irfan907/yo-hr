@@ -150,21 +150,23 @@ class ClockService
             return null;
         }
 
-        $shift = $this->shiftToStart($staff, $position, $locationId);
+        $shifts = $this->shiftsReadyToStart($staff);
+        $coverLocation = $this->coverLocation($staff, $shifts, $position, $locationId);
+        $shift = $coverLocation ? null : $this->shiftToStart($shifts, $position, $locationId);
 
-        if ($forgotten && ! $shift) {
+        if ($forgotten && ! $shift && ! $coverLocation) {
             return null;
         }
 
-        if (! $shift && $upcoming = $this->upcomingShift($staff)) {
+        if (! $shift && ! $coverLocation && $upcoming = $this->upcomingShift($staff)) {
             $this->refuse('too_early', "You can clock in from {$this->opensAt($upcoming)->format('g:ia')}.");
         }
 
-        if (! $shift && ! $withoutShift) {
+        if (! $shift && ! $coverLocation && ! $withoutShift) {
             $this->refuse('no_shift', 'You have no shift to clock in to.');
         }
 
-        $location = $shift->location ?? $this->chooseLocation($staff->locations->where('is_active', true), $position, $locationId);
+        $location = $shift->location ?? $coverLocation ?? $this->chooseLocation($staff->locations->where('is_active', true), $position, $locationId);
 
         if (! $isProvisional && $position) {
             $this->checkPosition($location, $position);
@@ -261,14 +263,44 @@ class ClockService
     }
 
     /**
-     * When shifts overlap, the one where the person is standing.
+     * Someone whose shift is at one location but who is clearly working at another of theirs.
+     * The record has no shift, so it is flagged Unscheduled for the owner to look at.
      *
+     * @param  Collection<int, Shift>  $shifts  the ones they could start now
      * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
      */
-    private function shiftToStart(Staff $staff, ?array $position, ?int $locationId): ?Shift
+    private function coverLocation(Staff $staff, Collection $shifts, ?array $position, ?int $locationId): ?Location
     {
-        $shifts = $this->shiftsReadyToStart($staff);
+        if ($shifts->isEmpty()) {
+            return null;
+        }
 
+        $others = $staff->locations->where('is_active', true)->whereNotIn('id', $shifts->pluck('location_id'));
+
+        if ($locationId !== null) {
+            return $others->firstWhere('id', $locationId);
+        }
+
+        // If they could be where a shift is, that shift is the one to start.
+        if ($position === null || $shifts->contains(fn (Shift $shift) => $this->distance($shift->location, $position) - $position['accuracy'] <= $shift->location->clock_in_distance_metres)) {
+            return null;
+        }
+
+        return $others
+            ->filter(fn (Location $location) => $position['accuracy'] <= max($location->clock_in_distance_metres, self::WORST_ACCURACY_METRES)
+                && $this->distance($location, $position) <= $location->clock_in_distance_metres)
+            ->sortBy(fn (Location $location) => $this->distance($location, $position))
+            ->first();
+    }
+
+    /**
+     * When shifts overlap, the one where the person is standing.
+     *
+     * @param  Collection<int, Shift>  $shifts
+     * @param  array{latitude: float, longitude: float, accuracy: float}|null  $position
+     */
+    private function shiftToStart(Collection $shifts, ?array $position, ?int $locationId): ?Shift
+    {
         if ($shifts->isEmpty()) {
             return null;
         }

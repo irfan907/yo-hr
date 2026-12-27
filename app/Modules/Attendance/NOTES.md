@@ -15,6 +15,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 
 - A shift can be started from 15 minutes before it (a setting) until its planned finish. Only published shifts count.
 - When shifts overlap, the one at the nearest location is used.
+- Covering: someone with a shift to start who is clearly at another of their locations is recorded there. The record has no shift, so it is Unscheduled. Their own shift stays unstarted.
 - The phone must be within the location's clock-in distance, for clocking in and out.
 - Each person has one open record at most, and each shift has one record at most. Unique indexes enforce both.
 - Repeating an action does nothing, so a double tap is safe.
@@ -58,6 +59,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Records with an open flag can't be approved from the list. The owner opens them and approves them there.
 - Changing the clock-in asks the early start question again.
 - A record can't overlap another one for the same person, or be in the future.
+- An added record is at its shift's location, or without a shift at one the person is assigned to.
 
 ### My hours
 
@@ -151,6 +153,7 @@ What each planned way still needs:
 
 ## Decisions
 
+- Covering needs no confirmation, because installed apps can't ask for one. If the phone could still be at the shift's location, it doesn't happen.
 - Records from before `ClockMethod` was added show “Not known”.
 - Four services because there are four jobs: ClockService (the app's clock), RequestService, RecordService (owner changes) and AttendanceService (reading).
 - An early start of even one minute needs an answer, unless automatic approval answers it.
