@@ -66,7 +66,7 @@ test('someone with permission turns kiosk mode on, and only their PIN turns it o
     $account = signInTablet($location);
     $account->currentAccessToken()->forceFill(['push_token' => 'ExponentPushToken[a]'])->save();
     $samsPin = givePin(makeStaff());
-    $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertExactJson(['can_use' => true, 'locations' => [['id' => $location->id, 'name' => $location->name]]]);
+    $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertExactJson(['can_use' => true, 'needs_photo' => true, 'locations' => [['id' => $location->id, 'name' => $location->name]]]);
 
     tablet($account, 'on', ['location_id' => $location->id])->assertOk()->assertExactJson(['location' => $location->name]);
     expect(Kiosk::sole()->location_id)->toBe($location->id)->and($account->currentAccessToken()->refresh()->push_token)->toBeNull();
@@ -99,7 +99,7 @@ test('kiosk mode needs permission, a PIN and one of their own active locations',
 
     $account->forceFill(['can_use_kiosk_mode' => false])->save();
     $turnOn($location)->assertJsonValidationErrors(['kiosk' => 'permission']);
-    $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertExactJson(['can_use' => false, 'locations' => []]);
+    $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertExactJson(['can_use' => false, 'needs_photo' => true, 'locations' => []]);
     expect(Kiosk::query()->count())->toBe(0);
 });
 

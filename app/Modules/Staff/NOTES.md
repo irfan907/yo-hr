@@ -6,15 +6,18 @@ The owner sets up pay types and staff records, assigns people to locations and k
 
 ## How it works
 
-1. A pay type is hourly, fixed salary, or salary + overtime. It holds the rules, such as paid break minutes.
-2. Each person's own amounts are lines in `pay_rates`. A line holds everything that applies from `starts_on`.
-3. `Staff::payRateOn($day)` and `PayType::paidBreakMinutesOn($day)` give the values for a day. The first line also covers earlier days.
+1. A pay type is hourly, fixed salary, or salary + overtime. It holds the rate or salary and the paid break minutes, for everyone on it.
+2. A pay type's amounts are lines in `pay_rates`, and a person's pay types are lines in `staff_pay_types`. A line applies from `starts_on` until the next one.
+3. `Staff::payTypeOn($day)`, `Staff::payRateOn($day)` and `PayType::paidBreakMinutesOn($day)` give the values for a day. The first line also covers earlier days.
 4. The owner sends an invite. The email links to a web page that opens the staff app, or the link can be pasted into the app.
 5. The person chooses a password in the app and gets a token. The token is sent with every request.
 
 ## Rules
 
-- Hourly rates start on any day, contracted hours and overtime rates on a Monday, salary and pay type on the 1st of a month.
+- Hourly rates start on any day, contracted hours and overtime rates on a Monday, salary on the 1st of a month.
+- Someone changes pay type on the 1st of a month, or on any day between two hourly ones.
+- A pay type needs its amounts before anyone can be given it. Until someone is on it, changing the amounts replaces them.
+- Two people with different pay need two pay types.
 - Saving pay with a start date already in the history corrects that line. The old value is kept in the change log.
 - A change added before a planned one is carried into later lines until that same amount changes again.
 - A pay type's kind is fixed once assigned. A pay type in use, now or from a future date, can't be deactivated.
@@ -32,8 +35,8 @@ With a staff token: `GET /api/me`, `POST /api/logout`
 
 ## Kiosk PINs
 
-- Someone can clock in on a kiosk only if they have a PIN. Turning a tablet into one also needs `can_use_kiosk_mode`, on the same page. The owner creates or removes it on their page, and it is shown once.
-- PINs are six random digits, different for everyone. Only a hash made with `APP_KEY` is saved, so changing that key means creating every PIN again.
+- Someone can clock in on a kiosk only if they have a PIN. Turning a tablet into one also needs `can_use_kiosk_mode`, on the same page. The owner creates or removes it on their page, or when adding them, and it is shown once.
+- PINs are six digits, random or chosen by the owner, and different for everyone. Only a hash made with `APP_KEY` is saved, so changing that key means creating every PIN again.
 - Deactivating someone removes their PIN.
 
 ## Phone notifications
@@ -49,8 +52,8 @@ With a staff token: `GET /api/me`, `POST /api/logout`
 - StaffLoginService.php: invites, sign-in, password reset and ending access
 - StaffAppController.php: the app routes above
 - StaffPagesController.php: public web pages opened from invite and reset emails
-- StaffService.php: pay history rules and who uses a pay type
-- Models: Staff, PayType, PayRate, PaidBreakRule, ChangeLog. Enum: PayKind
+- StaffService.php: pay types, their amounts, pay history rules and who uses a pay type
+- Models: Staff, StaffPayType, PayType, PayRate, PaidBreakRule, ChangeLog. Enum: PayKind
 - Pages: resources/js/pages/staff
 - Tests: tests/Feature/StaffTest.php and StaffLoginTest.php. `makeStaff()` and friends are in tests/Pest.php
 

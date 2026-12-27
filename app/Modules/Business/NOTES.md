@@ -16,6 +16,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 ## Rules
 
 - Attendance settings are stored in minutes: late after 5, earliest clock-in 15, missed clock-out 120.
+- Automatic approval starts off and kiosk photos start on. Attendance's NOTES.md says what they do.
 - The brand colour is a six-digit code such as `#1d4ed8`. Text on it is black or white, whichever has more contrast.
 - Logos are PNG, JPG or WebP, up to 1 MB. A new logo replaces the old file, and the owner can remove it.
 - The currency starts as GBP and can be changed. It only changes how amounts are labelled; nothing is converted.
@@ -43,7 +44,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 
 - Rota: a location with future shifts can't be deactivated, and the message lists them. Nor can one with someone clocked in.
 - Staff are assigned to locations.
-- Attendance reads the three attendance settings.
+- Attendance reads the attendance settings.
 - The staff app reads the brand name, logo and colour.
 
 ## Test tools
@@ -66,6 +67,7 @@ The owner signs in to the admin panel and sets the brand, attendance settings an
 
 - Only two-decimal currencies are offered, because money is stored in hundredths.
 - The map uses Leaflet with OpenStreetMap, approved by the owner. It needs no API key.
+- The place search uses OpenStreetMap's free Nominatim service, straight from the browser. Its rules forbid searching on every key press, so it waits for Search or Enter.
 - SVG logos are refused because they can contain scripts.
 - The brand colour is not used in the admin panel, only in the preview: the plan gives it to the staff app.
 - Links use normal text with a brand-colour underline, so a light brand colour stays readable.

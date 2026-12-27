@@ -6,7 +6,10 @@ The owner plans shifts for the week, marks people Off, copies last week, and pub
 
 ## How it works
 
-1. The week runs Monday to Sunday. The screen shows staff down the side and days across the top.
+1. The week runs Monday to Sunday. The screen has three views:
+   - Week: staff down the side and days across the top. Copying and publishing are here.
+   - Day: staff down the side and hours across the top, with night shifts still running from the day before.
+   - Person: one person's month in whole weeks, at every location.
 2. New shifts are drafts, visible only to the owner. Publishing a location's week makes its shifts visible.
 3. In a week that is already published, a new or changed shift is visible straight away. Copied shifts stay drafts until the owner publishes again.
 4. Planned hours next to each name cover every location, less any unpaid part of the planned break.
@@ -33,7 +36,7 @@ The owner plans shifts for the week, marks people Off, copies last week, and pub
 - RotaService.php: all the rules above
 - app/Casts/UtcDateTime.php: saves times in UTC and reads them in the app's timezone
 - Models: Shift, OffDay, RotaWeek (a row exists only once the week is published)
-- Pages: resources/js/pages/rota
+- Pages: resources/js/pages/rota (index, with days-table for Week and Person, and day-timeline for Day)
 - Tests: tests/Feature/RotaTest.php
 
 ## App routes

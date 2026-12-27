@@ -42,7 +42,13 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 ### Statuses
 
 - Open: working or on a break. Incomplete: a time is missing. Ready to approve: both times are present.
-- Approved: locked and counted. The owner reopens it with a reason. Rejected: kept, never counted.
+- Approved: locked and counted. By the owner, or automatically (see below). The owner reopens it with a reason. Rejected: kept, never counted.
+
+### Automatic approval
+
+- Off until the owner turns it on in Settings. It happens when someone clocks out, in any way.
+- Only for a planned shift with no flags, no unanswered early start and no waiting request. An early clock-in of even one minute waits for the owner.
+- Records already waiting, and ones the owner corrects or reopens, still need the owner.
 
 ### Corrections and approval
 
@@ -84,7 +90,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - The app hides everything else while the mode is on. It can't stop someone leaving the app: use Guided Access (iPad) or screen pinning (Android).
 - The PIN alone says who is clocking in. It is sent with every request. Ten wrong PINs, for clocking or for turning it off, lock that tablet for five minutes.
 - The clocking rules are the same as in the app, using the tablet's location as the person's position.
-- Every clock-in, clock-out and break needs a photo. Checking a PIN without doing anything saves none.
+- Every clock-in, clock-out and break needs a photo, unless the owner turns kiosk photos off in Settings. Then a photo from an older app is ignored. Checking a PIN without doing anything saves none.
 - Photos are private files that only the owner can open, on the record. Finalising payroll deletes them. `photos:delete-old` runs every day and deletes any older than 90 days, finalised or not. They are never in backups.
 
 ## Notifications
@@ -103,7 +109,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - RecordsController.php, RecordService.php: correcting, approving, reopening and adding records
 - HoursAppController.php: My hours in the app
 - KioskController.php, KioskService.php: kiosk mode in the app, and its photos
-- app/Enums: AttendanceFlag, RecordStatus, KioskAction
+- app/Enums: AttendanceFlag, RecordStatus, KioskAction, ClockMethod
 - Models: AttendanceRecord, AttendanceBreak, StaffRequest, Kiosk, AttendancePhoto
 - Pages: resources/js/pages/attendance (today, index, record, create)
 - Tests: tests/Feature/ClockTest.php (app), tests/Feature/AttendanceTest.php (owner), tests/Feature/RequestTest.php, tests/Feature/RecordTest.php, tests/Feature/KioskTest.php
@@ -118,10 +124,24 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - `GET /api/hours`: `week` (any day in it, or empty for this week)
 - `GET /api/requests`, `POST /api/requests`: `type`, `day`, `time`, `message`
 - `POST /api/requests/location`: `action` (`clock-in` or `clock-out`), the position if known, `without_shift`, `location_id`, `message`
-- `GET /api/kiosk`: whether they can use kiosk mode, and their locations
+- `GET /api/kiosk`: whether they can use kiosk mode, `needs_photo`, and their locations
 - `POST /api/kiosk/on`: `location_id`. `POST /api/kiosk/off`: `pin`
-- `POST /api/kiosk/pin`: `pin`. `POST /api/kiosk/clock`: `pin`, `action`, `without_shift`, `photo` (a JPEG as base64). Both answer with the person's name and Home
+- `POST /api/kiosk/pin`: `pin`. `POST /api/kiosk/clock`: `pin`, `action`, `without_shift`, `photo` (a JPEG as base64). Both answer with the person's name, `needs_photo` and Home. `photo` is only needed when `needs_photo` is true
 - A refusal is a 422 whose error key says why: `too_early`, `too_far`, `inaccurate`, `no_shift` or `location_id` (choose a location).
+
+## Adding another way to clock in
+
+ClockService has the rules for every way: which shift, double taps, the clock-in distance, flags and automatic approval. A new way only finds out who the person is and where they are, then calls it.
+
+1. Add a case to `ClockMethod`. It is saved on the record as `clocked_in_with` and `clocked_out_with`, and shown on the record's page.
+2. Add its own controller, and a service only if it has real rules. KioskService is the example to copy.
+3. Work out the person and the position, then call `clockIn()`, `clockOut()`, `startBreak()` or `endBreak()`. Something fixed at a location uses that location's position, as the kiosk does.
+
+What each planned way still needs:
+
+- NFC card or tag: a table of cards, each belonging to one person, and what reads them (the kiosk tablet, or a tag on the wall read by the person's phone). A lost card must be easy to turn off.
+- Fingerprint or face device: a table of devices, each with a location and its own secret key, and each device's number for a person. Devices send clock-ins late after losing internet, so ClockService must accept the device's time and ignore repeats. Keep fingerprints and faces on the device, never here.
+- Web browser: staff sign-in on the web, and a decision about location, because a computer often doesn't know where it is.
 
 ## Works with
 
@@ -130,6 +150,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 
 ## Decisions
 
+- Records from before `ClockMethod` was added show “Not known”.
 - Four services because there are four jobs: ClockService (the app's clock), RequestService, RecordService (owner changes) and AttendanceService (reading).
 - An early start of even one minute needs an answer, because the plan says every early start does.
 - Changing the late or missed clock-out setting also changes the flags on older records.
@@ -138,5 +159,4 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Someone with a shift later today, or within 2 hours, can't clock in without a shift. Otherwise the 15-minute limit could be avoided. The owner can add an extra shift instead.
 - Only the distance is saved, never where the phone was.
 - A phone unsure of its place by more than 100 metres, or the clock-in distance if larger, is asked to try again.
-- The kiosk routes skip Laravel's form token, because a tablet stays open longer than a session. The kiosk cookie and PIN are checked instead.
-- The kiosk is a web page, so any tablet with a browser and front camera works. Browsers allow the camera only over https.
+- The kiosk is a screen in the staff app, signed in as the person who turned it on. Each clock-in is checked with the PIN of the person clocking in.

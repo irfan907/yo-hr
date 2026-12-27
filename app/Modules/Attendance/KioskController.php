@@ -30,6 +30,7 @@ class KioskController extends Controller
     {
         return response()->json([
             'can_use' => $account->can_use_kiosk_mode,
+            'needs_photo' => BusinessSetting::current()->takes_kiosk_photos,
             'locations' => $account->can_use_kiosk_mode ? $this->kioskService->locations($account)->map->only(['id', 'name'])->values() : [],
         ]);
     }

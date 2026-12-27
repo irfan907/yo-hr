@@ -56,7 +56,7 @@ Works out counted hours, weekly overtime and gross pay. The owner sees them on H
 
 - Attendance shows counted hours in its list, on each record and in My hours. My hours also shows overtime, without pay.
 - Attendance deletes the photos (`KioskService::deletePhotos()`).
-- Staff holds the pay history and paid break minutes.
+- Staff holds the pay types, their amounts and paid break minutes, and who is on which.
 
 ## Decisions
 
