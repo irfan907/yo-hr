@@ -64,7 +64,9 @@ Every admin screen shows one location. “The owner” below also means a manage
 - Records with an open flag can't be approved from the list. The owner opens them and approves them there.
 - Changing the clock-in asks the early start question again.
 - Nothing in a finalised payroll can be corrected, added, approved, reopened or moved. The owner undoes the finalising first, in Hours and pay.
-- A record can't overlap another one for the same person, or be in the future.
+- A record can't overlap another one for the same person, or be in the future. One still open counts as lasting until now. After a forgotten clock-out only its clock-in counts, so later records can be added.
+- Records that overlap anyway, after a late clock-out, can't be approved until one is corrected.
+- A correction or approval is refused if the times, breaks or early start answer changed since the page was opened. Approving several leaves those out. The page sends back the `version` it was given.
 - An added record is at the open location, and the person must be assigned there.
 - A record at the wrong location can be moved to another of the person's active locations, with a reason, before it is approved. It loses its shift, which belongs to the old location, so it becomes Unscheduled. Its waiting requests move too.
 

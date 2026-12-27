@@ -327,7 +327,7 @@ class DemoSeeder extends Seeder
         $longDay = $this->recordOn($manager, $overtimeWeek->addDay());
         $longDay->update(['clocked_out_at' => $longDay->clocked_out_at?->addMinutes(90)]);
 
-        AttendanceRecord::query()->whereDate('day', '<', $lastMonday)->orderBy('id')->get()->each($this->recordService->approve(...));
+        AttendanceRecord::query()->whereDate('day', '<', $lastMonday)->orderBy('id')->get()->each(fn (AttendanceRecord $record) => $this->recordService->approve($record));
         $this->payService->approveOvertime($this->highStreet, $manager, $overtimeWeek, 90);
     }
 

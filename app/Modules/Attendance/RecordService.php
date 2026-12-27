@@ -3,6 +3,7 @@
 namespace App\Modules\Attendance;
 
 use App\Enums\ClockMethod;
+use App\Enums\RecordStatus;
 use App\Enums\RequestStatus;
 use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
@@ -29,10 +30,12 @@ class RecordService
      * The owner's correction of a whole record, breaks included.
      *
      * @param  array{clocked_in: string, clocked_out: string|null, breaks: list<array{start: string, end: string}>, reason: string}  $times  local times
+     * @param  string|null  $version  AttendanceService::version() of what the owner saw
      */
-    public function correct(AttendanceRecord $record, array $times): void
+    public function correct(AttendanceRecord $record, array $times, ?string $version = null): void
     {
-        DB::transaction(function () use ($record, $times) {
+        DB::transaction(function () use ($record, $times, $version) {
+            $this->refreshIfSeen($record, $version);
             $this->setTimes(
                 $record,
                 $this->keepIfSameMinute($times['clocked_in'], $record->clocked_in_at),
@@ -128,19 +131,50 @@ class RecordService
      */
     public function answerEarlyStart(AttendanceRecord $record, bool $counts): void
     {
-        $this->refuseIfLocked($record);
-        $record->fill(['counts_early_start' => $counts]);
-        $this->saveWithLog($record, 'early start answered', null);
+        DB::transaction(function () use ($record, $counts) {
+            $record->refresh();
+            $this->refuseIfLocked($record);
+            $record->fill(['counts_early_start' => $counts]);
+
+            if ($record->isDirty()) {
+                $this->saveWithLog($record, 'early start answered', null);
+            }
+        });
     }
 
-    public function approve(AttendanceRecord $record): void
+    /**
+     * Does nothing if it is already approved, so a double-click is safe.
+     *
+     * @param  string|null  $version  AttendanceService::version() of what the owner saw
+     */
+    public function approve(AttendanceRecord $record, ?string $version = null): void
     {
-        if ($problem = $this->attendanceService->approvalProblem($record) ?? $this->payService->finalisedProblem($record->location, $record->day)) {
-            throw ValidationException::withMessages(['approve' => $problem]);
-        }
+        DB::transaction(function () use ($record, $version) {
+            $this->refreshIfSeen($record, $version);
 
-        $record->fill(['approved_at' => now()]);
-        $this->saveWithLog($record, 'record approved', null);
+            if ($record->approved_at) {
+                return;
+            }
+
+            $problem = $this->attendanceService->approvalProblem($record)
+                ?? $this->payService->finalisedProblem($record->location, $record->day)
+                ?? ($this->isOverlapping($record) ? 'These times overlap another record for this person. Correct one of them first.' : null);
+
+            if ($problem) {
+                throw ValidationException::withMessages(['approve' => $problem]);
+            }
+
+            $record->fill(['approved_at' => now()]);
+            $this->saveWithLog($record, 'record approved', null);
+        });
+    }
+
+    /**
+     * Whether someone's hours would be counted twice. A late clock-out can cause it.
+     */
+    public function isOverlapping(AttendanceRecord $record): bool
+    {
+        return $this->overlapsAnother($record, $record->clocked_in_at, $record->clocked_out_at);
     }
 
     /**
@@ -163,7 +197,7 @@ class RecordService
             $record->counts_early_start ??= false;
         }
 
-        if (! $hasRequest && $this->attendanceService->canApproveFromList($record)) {
+        if (! $hasRequest && $this->attendanceService->canApproveFromList($record) && ! $this->isOverlapping($record)) {
             $record->fill(['approved_at' => now()]);
             $this->saveWithLog($record, 'record approved automatically', null);
         } else {
@@ -278,13 +312,18 @@ class RecordService
 
     private function overlapsAnother(AttendanceRecord $record, CarbonImmutable $clockedIn, ?CarbonImmutable $clockedOut): bool
     {
+        // Someone still working is there until now. After a forgotten clock-out, only the clock-in is known.
+        $isWorking = fn (AttendanceRecord $record) => $this->attendanceService->status($record) === RecordStatus::Open;
+        $end = $clockedOut ?? ($isWorking($record) ? now() : $clockedIn->addMinute());
+
         return AttendanceRecord::query()
             ->where('staff_id', $record->staff_id)
             ->when($record->exists, fn (Builder $query) => $query->whereKeyNot($record->id))
             ->whereNull('rejected_at')
-            ->where('clocked_in_at', '<', ($clockedOut ?? $clockedIn->addMinute())->utc())
-            ->where('clocked_out_at', '>', $clockedIn->utc())
-            ->exists();
+            ->where('clocked_in_at', '<', $end->utc())
+            ->where(fn (Builder $query) => $query->whereNull('clocked_out_at')->orWhere('clocked_out_at', '>', $clockedIn->utc()))
+            ->get()
+            ->contains(fn (AttendanceRecord $other) => $other->clocked_out_at !== null || $other->clocked_in_at->gte($clockedIn) || $isWorking($other));
     }
 
     /**
@@ -332,6 +371,18 @@ class RecordService
         }
 
         return [$old, $newDescriptions];
+    }
+
+    /**
+     * Read the record again, and stop if its times aren't the ones on the page.
+     */
+    private function refreshIfSeen(AttendanceRecord $record, ?string $version): void
+    {
+        $record->refresh();
+
+        if ($version !== null && $version !== $this->attendanceService->version($record)) {
+            throw ValidationException::withMessages(['version' => 'This record changed since you opened it. Check the times below, then try again.']);
+        }
     }
 
     private function refuseIfLocked(AttendanceRecord $record): void

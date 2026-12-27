@@ -222,6 +222,19 @@ class AttendanceService
     }
 
     /**
+     * Changes when anything that decides the hours does. Pages send it back, so nobody approves or replaces times they haven't seen.
+     */
+    public function version(AttendanceRecord $record): string
+    {
+        return md5((string) json_encode([
+            $record->clocked_in_at->getTimestamp(),
+            $record->clocked_out_at?->getTimestamp(),
+            $record->counts_early_start,
+            $record->breaks->map(fn (AttendanceBreak $break) => [$break->started_at->getTimestamp(), $break->ended_at?->getTimestamp()]),
+        ]));
+    }
+
+    /**
      * Everything on the record's own page.
      *
      * @return array<string, mixed>
@@ -471,6 +484,7 @@ class AttendanceService
             'early_minutes' => $record->earlyMinutes(),
             'counts_early_start' => $record->counts_early_start,
             'can_approve' => $this->canApproveFromList($record),
+            'version' => $this->version($record),
             'flags' => $this->describeFlags($this->flags($record)),
             'status' => ['value' => $this->status($record)->value, 'label' => $this->status($record)->label()],
         ];
@@ -500,6 +514,7 @@ class AttendanceService
             'early_minutes' => 0,
             'counts_early_start' => null,
             'can_approve' => false,
+            'version' => null,
             'flags' => $this->describeFlags([AttendanceFlag::Absent]),
             'status' => null,
         ];
