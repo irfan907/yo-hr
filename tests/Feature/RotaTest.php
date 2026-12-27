@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\PayKind;
+use App\Models\ChangeLog;
 use App\Models\OffDay;
 use App\Models\Shift;
 use App\Models\Staff;
@@ -333,4 +334,41 @@ test('the person view has one person’s whole weeks for a month, at every locat
 
     // Without a choice, the first person by name.
     $this->get(route('rota.index', ['view' => 'person']))->assertInertia(fn (Assert $page) => $page->where('staffId', Staff::firstWhere('name', 'Priya Patel')->id));
+});
+
+/** @return list<string> oldest first */
+function rotaHistory(int $locationId): array
+{
+    return ChangeLog::query()->where('location_id', $locationId)->orderBy('id')->pluck('action')->all();
+}
+
+test('every rota change is in its location’s history', function () {
+    $staff = makeStaff();
+    $locationId = $staff->locations->first()->id;
+
+    $this->post(route('shifts.store'), shiftInput($staff));
+    $shift = Shift::sole();
+    $this->put(route('shifts.update', $shift), shiftInput($staff));
+    $this->put(route('shifts.update', $shift), shiftInput($staff, ['start' => '10:00']));
+    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $locationId]);
+    $this->post(route('rota.copy'), ['week' => '2027-01-04']);
+    $this->delete(route('shifts.destroy', $shift));
+
+    expect(rotaHistory($locationId))->toBe(['shift added', 'shift changed', 'rota published', 'last week copied', 'shift removed']);
+    $change = ChangeLog::query()->firstWhere('action', 'shift changed');
+    expect($change->user_id)->toBe(User::sole()->id)
+        ->and($change->old_values['times'])->toBe('9:00am to 5:00pm')
+        ->and($change->new_values['times'])->toBe('10:00am to 5:00pm');
+});
+
+test('a shift moved to another location is in both histories', function () {
+    $staff = makeStaff();
+    $from = $staff->locations->first();
+    $to = makeLocation('Station Road');
+    $staff->locations()->attach($to);
+    $this->post(route('shifts.store'), shiftInput($staff));
+
+    $this->put(route('shifts.update', Shift::sole()), shiftInput($staff, ['location_id' => $to->id]))->assertSessionHasNoErrors();
+
+    expect(rotaHistory($from->id))->toBe(['shift added', 'shift removed'])->and(rotaHistory($to->id))->toBe(['shift added']);
 });

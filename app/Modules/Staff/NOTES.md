@@ -62,7 +62,7 @@ With a staff token: `GET /api/me`, `POST /api/logout`
 - Business: staff are assigned to locations.
 - Rota: deactivating someone lists their future shifts, then removes them. A location can't be taken off someone with future shifts there.
 - Attendance (step 7) must block deactivating someone who is clocked in.
-- `ChangeLog::record()` is the one shared log. Attendance and Pay use it too.
+- `ChangeLog::record()` is the one shared log. Every module uses it. `location_id` is set only for changes to a location or its rota.
 
 ## Decisions
 

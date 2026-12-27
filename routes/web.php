@@ -26,6 +26,7 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::post('locations', [LocationsController::class, 'store'])->name('locations.store');
     Route::put('locations/{location}', [LocationsController::class, 'update'])->name('locations.update');
     Route::patch('locations/{location}/status', [LocationsController::class, 'updateStatus'])->name('locations.status');
+    Route::get('locations/{location}/history', [LocationsController::class, 'history'])->name('locations.history');
 
     // Only on test copies. In production these answer "not found".
     Route::get('test-tools', [TestToolsController::class, 'edit'])->name('test-tools.edit');

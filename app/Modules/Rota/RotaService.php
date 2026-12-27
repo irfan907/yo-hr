@@ -2,6 +2,7 @@
 
 namespace App\Modules\Rota;
 
+use App\Models\ChangeLog;
 use App\Models\Location;
 use App\Models\OffDay;
 use App\Models\RotaWeek;
@@ -56,7 +57,8 @@ class RotaService
             ))->implode(' ')]);
         }
 
-        $before = $shift->published_at ? (clone $shift)->load(['staff', 'location']) : null;
+        $old = $shift->exists ? (clone $shift)->load(['staff', 'location']) : null;
+        $before = $old?->published_at ? $old : null;
         $isVisible = (! $shift->exists || $shift->published_at) && $this->isPublished($location, $day);
 
         $shift->fill([
@@ -72,6 +74,7 @@ class RotaService
             'start_reminded_at' => $isVisible && $startsAt->lte(now()->addHour()) ? now() : null,
         ])->save();
         $shift->setRelation('staff', $staff)->setRelation('location', $location);
+        $this->logChange($old, $shift);
         $this->notifyAboutChange($before, $isVisible ? $shift : null);
 
         return $shift;
@@ -81,7 +84,50 @@ class RotaService
     {
         $this->refuseIfClockedIn($shift);
         $shift->delete();
+        $this->logChange($shift, null);
         $this->notifyAboutChange($shift->published_at ? $shift : null, null);
+    }
+
+    /**
+     * Save who changed the rota. A shift that moves is removed from one location's history and added to the other's.
+     */
+    private function logChange(?Shift $old, ?Shift $new): void
+    {
+        if ($old && $new && $old->location_id !== $new->location_id) {
+            $this->logChange($old, null);
+            $old = null;
+        }
+
+        $oldValues = $old ? $this->valuesToLog($old) : null;
+        $newValues = $new ? $this->valuesToLog($new) : null;
+        $shift = $new ?? $old;
+
+        if (! $shift || $oldValues === $newValues) {
+            return;
+        }
+
+        $action = match (true) {
+            $old === null => 'shift added',
+            $new === null => 'shift removed',
+            default => 'shift changed',
+        };
+        ChangeLog::record($shift, $action, $oldValues, $newValues, locationId: $shift->location_id);
+    }
+
+    /**
+     * Local times and names as they were, so the history can still be read after the shift is gone.
+     *
+     * @return array<string, string|int|null>
+     */
+    private function valuesToLog(Shift $shift): array
+    {
+        return [
+            'person' => $shift->staff->name,
+            'day' => $shift->day->format('D j M Y'),
+            'times' => "{$shift->starts_at->format('g:ia')} to {$shift->ends_at->format('g:ia')}",
+            'break_minutes' => $shift->planned_break_minutes,
+            'note' => $shift->note,
+        ];
     }
 
     /**
@@ -144,6 +190,7 @@ class RotaService
 
             $copied = 0;
             $skipped = [];
+            $copiedByLocation = [];
 
             foreach ($lastWeek as $shift) {
                 $day = $shift->day->addWeek();
@@ -165,6 +212,11 @@ class RotaService
                     'ends_at' => $endsAt,
                 ]);
                 $copied++;
+                $copiedByLocation[$shift->location_id] = ($copiedByLocation[$shift->location_id] ?? 0) + 1;
+            }
+
+            foreach ($copiedByLocation as $id => $count) {
+                ChangeLog::record($lastWeek->firstOrFail('location_id', $id)->location, 'last week copied', null, ['week_of' => $monday->format('D j M Y'), 'shifts' => $count], locationId: $id);
             }
 
             return ['copied' => $copied, 'skipped' => $skipped];
@@ -185,6 +237,7 @@ class RotaService
 
             $drafts = Shift::query()->inWeek($monday)->where('location_id', $location->id)->whereNull('published_at')->with('staff')->get();
             $drafts->each->update(['published_at' => now()]);
+            ChangeLog::record($week, 'rota published', null, ['week_of' => $monday->format('D j M Y'), 'new_shifts' => $drafts->count()], locationId: $location->id);
 
             foreach ($drafts->groupBy('staff_id') as $shifts) {
                 $count = $shifts->count() === 1 ? '1 new shift' : "{$shifts->count()} new shifts";

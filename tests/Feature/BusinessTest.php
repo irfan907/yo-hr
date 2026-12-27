@@ -237,3 +237,48 @@ test('wrong location details are refused', function (string $field, mixed $value
     'distance too small' => ['clock_in_distance_metres', 9],
     'distance too large' => ['clock_in_distance_metres', 5001],
 ]);
+
+test('the owner is told who works only at a location', function () {
+    $this->actingAs(User::factory()->create());
+    $highStreet = makeLocation();
+    $closed = makeLocation('Closed shop');
+    $closed->update(['is_active' => false]);
+    $stationRoad = makeLocation('Station Road');
+    makeStaff('Sam Shaw', location: $highStreet)->locations()->attach($closed);
+    makeStaff('Priya Patel', location: $highStreet)->locations()->attach($stationRoad);
+    makeStaff('Alex Reed', location: $highStreet)->update(['is_active' => false]);
+
+    $this->get(route('locations.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('locations.0.name', 'High Street')->where('locations.0.only_location_of', ['Sam Shaw'])
+        ->where('locations.1.name', 'Station Road')->where('locations.1.only_location_of', []));
+});
+
+test('a location’s history shows who changed it, and only its own changes', function () {
+    $this->actingAs(User::factory()->create(['name' => 'Olive Owner']));
+    $this->post(route('locations.store'), validLocation());
+    $this->post(route('locations.store'), validLocation(['name' => 'Station Road']));
+    $location = Location::firstWhere('name', 'High Street');
+
+    $this->put(route('locations.update', $location), validLocation());
+    $this->put(route('locations.update', $location), validLocation(['clock_in_distance_metres' => 250]));
+    $this->patch(route('locations.status', $location), ['is_active' => '0']);
+
+    $this->get(route('locations.history', $location))->assertInertia(fn (Assert $page) => $page
+        ->component('business/location-history')
+        ->has('entries', 3)
+        ->where('entries.0.action', 'Location deactivated')
+        ->where('entries.1.action', 'Location changed')->where('entries.1.by', 'Olive Owner')
+        ->has('entries.1.details', 1)->where('entries.1.details.0.old', '100')->where('entries.1.details.0.new', '250')
+        ->where('entries.2.action', 'Location added'));
+});
+
+test('guests cannot see a location’s history', function () {
+    $this->get(route('locations.history', makeLocation()))->assertRedirect(route('login'));
+});
+
+test('changed settings are used straight away', function () {
+    expect(BusinessSetting::current()->late_after_minutes)->toBe(5);
+    $this->actingAs(User::factory()->create())->put(route('business-settings.update'), validBusinessSettings(['late_after_minutes' => 9]));
+
+    expect(BusinessSetting::current()->late_after_minutes)->toBe(9);
+});
