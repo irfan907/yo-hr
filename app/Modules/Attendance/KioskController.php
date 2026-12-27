@@ -33,9 +33,12 @@ class KioskController extends Controller
 
         return response()->json([
             'can_use' => $account->can_use_kiosk_mode,
-            // The app asks for the camera before a location is chosen, so one that takes photos is enough.
+            // For older apps, which ask for the camera whichever location is chosen. Newer ones use the location's own.
             'needs_photo' => $locations->isEmpty() || $locations->contains(fn (Location $location) => $location->takes_kiosk_photos),
-            'locations' => $locations->map->only(['id', 'name'])->values(),
+            'locations' => $locations->map(fn (Location $location) => [
+                ...$location->only(['id', 'name']),
+                'needs_photo' => $location->takes_kiosk_photos,
+            ])->values(),
         ]);
     }
 

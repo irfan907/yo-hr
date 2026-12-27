@@ -137,7 +137,7 @@ Every admin screen shows one location. “The owner” below also means a manage
 - `GET /api/hours`: `week` (any day in it, or empty for this week). `locations` has the hours and overtime of each location worked at that week
 - `GET /api/requests`, `POST /api/requests`: `type`, `day`, `time`, `message`
 - `POST /api/requests/location`: `action` (`clock-in` or `clock-out`), the position if known, `without_shift`, `location_id`, `message`
-- `GET /api/kiosk`: whether they can use kiosk mode, `needs_photo`, and their locations
+- `GET /api/kiosk`: whether they can use kiosk mode, their locations with `needs_photo` for each, and one `needs_photo` for older apps, true if any of them takes photos
 - `POST /api/kiosk/on`: `location_id`. `POST /api/kiosk/off`: `pin`
 - `POST /api/kiosk/pin`: `pin`. `POST /api/kiosk/clock`: `pin`, `action`, `without_shift`, `photo` (a JPEG as base64). Both answer with the person's name, `needs_photo` and Home. `photo` is only needed when `needs_photo` is true
 - A refusal is a 422 whose error key says why: `too_early`, `too_far`, `inaccurate`, `no_shift` or `location_id` (choose a location).
