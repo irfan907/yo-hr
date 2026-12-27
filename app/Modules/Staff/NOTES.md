@@ -2,7 +2,7 @@
 
 ## What it does
 
-The owner sets up pay types and staff records, assigns people to locations and keeps their pay history. It also covers invites and login for the staff app.
+The owner and managers set up pay types and staff records, assign people to locations and keep their pay history. It also covers invites and login for the staff app.
 
 ## How it works
 
@@ -32,6 +32,16 @@ The owner sets up pay types and staff records, assigns people to locations and k
 - An invite works once and expires after 7 days. Sending a new one stops the old one working.
 - The `staff` guard accepts tokens that belong to staff only. Admin sessions and owner logins are refused.
 - Deactivating someone or resetting their password deletes their tokens, so access ends straight away.
+
+## What a manager can do
+
+- They see only people at their locations, and only those locations' names and pay.
+- They can add someone new to their own locations. Without "Can manage pay", the pay type is left for someone who has it, and Hours and pay lists the work as left out until then.
+- They can't add themselves as staff, because they would be choosing their own pay.
+- An email already on the staff list is refused, and only the owner can add that person to another location.
+- Details, invites and PINs are the same everywhere. So a manager can change them only when they manage every location the person has, and never on their own record.
+- They can take someone shared off their own location, unless it is that person's only one or there are future shifts there.
+- They can't change the amounts of a pay type they are on, now or before.
 
 ## App routes
 
@@ -73,7 +83,7 @@ With a staff token: `GET /api/me`, `POST /api/logout`
 ## Decisions
 
 - One app serves every business. The invite link tells the app which address to connect to.
-- Only a hash of the invite code is saved, so the link is shown to the owner once.
+- Only a hash of the invite code is saved, so the link is shown once, to whoever sent it.
 - Someone with an unused invite can't use Forgot password; they need the invite.
 - Phone and job role are optional.
 - Amounts are typed in pounds and hours, then stored in pence and minutes.
