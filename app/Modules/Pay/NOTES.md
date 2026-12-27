@@ -70,7 +70,7 @@ Someone who works at two locations has two payrolls. Their hours, overtime, cont
 
 - Payrolls finalised before totals were saved have none, so theirs are still worked out each time. Their periods are locked like any other.
 - Clocking in and out is never refused by a finalised payroll.
-- The app's My hours adds the overtime of every location together, because installed apps show only one amount.
+- The app's My hours sends each location's hours and overtime, and still the two totals, which older installed apps show.
 - The Excel file is written by hand because it needs only text, numbers and bold headings. It uses PHP's zip extension.
 - An approval of 0 minutes means the owner decided none of it counts. No approval means it is still waiting.
 - If a later change leaves less overtime than was approved, only the lower amount is paid.
