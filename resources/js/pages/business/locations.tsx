@@ -140,6 +140,122 @@ function LocationMap({
     );
 }
 
+type Place = {
+    place_id: number;
+    lat: string;
+    lon: string;
+    display_name: string;
+};
+
+/** OpenStreetMap's free search. Its rules allow a search when someone asks for one, but not on every key press. */
+async function searchPlaces(words: string): Promise<Place[]> {
+    const query = new URLSearchParams({
+        q: words,
+        format: 'jsonv2',
+        limit: '5',
+        'accept-language': 'en',
+    });
+    const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?${query}`,
+    );
+
+    if (!response.ok) {
+        throw new Error('The search failed.');
+    }
+
+    return response.json();
+}
+
+/** Finds an address, postcode or business name, to put the pin there. */
+function PlaceSearch({ onChoose }: { onChoose: (place: Place) => void }) {
+    const [words, setWords] = useState('');
+    const [places, setPlaces] = useState<Place[]>([]);
+    const [message, setMessage] = useState('');
+    const [isSearching, setIsSearching] = useState(false);
+
+    const search = async () => {
+        if (words.trim() === '' || isSearching) {
+            return;
+        }
+
+        setIsSearching(true);
+        setMessage('');
+        setPlaces([]);
+
+        try {
+            const found = await searchPlaces(words.trim());
+            setPlaces(found);
+            setMessage(
+                found.length === 0
+                    ? 'Nothing found. Try the postcode, or the street and town.'
+                    : '',
+            );
+        } catch {
+            setMessage(
+                'The search isn’t working now. Click the map or paste a point instead.',
+            );
+        } finally {
+            setIsSearching(false);
+        }
+    };
+
+    return (
+        <div className="grid gap-2">
+            <div className="flex gap-2">
+                <Input
+                    type="search"
+                    aria-label="Search for an address or postcode"
+                    placeholder="Search for an address or postcode"
+                    value={words}
+                    onChange={(event) => setWords(event.target.value)}
+                    onKeyDown={(event) => {
+                        // Enter would save the whole location.
+                        if (event.key === 'Enter') {
+                            event.preventDefault();
+                            void search();
+                        }
+                    }}
+                />
+                <Button
+                    type="button"
+                    variant="outline"
+                    disabled={isSearching || words.trim() === ''}
+                    onClick={() => void search()}
+                >
+                    {isSearching ? 'Searching' : 'Search'}
+                </Button>
+            </div>
+            <p
+                role="status"
+                className="text-sm text-muted-foreground empty:hidden"
+            >
+                {message}
+            </p>
+            {places.length > 0 && (
+                <ul
+                    aria-label="Places found"
+                    className="divide-y rounded-md border text-sm"
+                >
+                    {places.map((place) => (
+                        <li key={place.place_id}>
+                            <button
+                                type="button"
+                                className="w-full px-3 py-2 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+                                onClick={() => {
+                                    onChoose(place);
+                                    setPlaces([]);
+                                }}
+                            >
+                                {place.display_name}
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+}
+
 function LocationForm({
     location,
     onSaved,
@@ -154,6 +270,7 @@ function LocationForm({
         location ? String(location.longitude) : '',
     );
 
+    const [address, setAddress] = useState(location?.address ?? '');
     const [distance, setDistance] = useState(
         String(location?.clock_in_distance_metres ?? 100),
     );
@@ -199,7 +316,8 @@ function LocationForm({
                         <Input
                             id="address"
                             name="address"
-                            defaultValue={location?.address}
+                            value={address}
+                            onChange={(event) => setAddress(event.target.value)}
                             maxLength={255}
                             required
                         />
@@ -214,9 +332,22 @@ function LocationForm({
                             id="point-hint"
                             className="text-sm text-muted-foreground"
                         >
-                            Click the entrance on the map, or paste a point
-                            copied from Google Maps into either box.
+                            Search, then click the entrance on the map or drag
+                            the pin to it. You can also paste a point copied
+                            from Google Maps into either box.
                         </p>
+                        <PlaceSearch
+                            onChoose={(place) => {
+                                setLatitude(Number(place.lat).toFixed(6));
+                                setLongitude(Number(place.lon).toFixed(6));
+                                // Never replace an address the owner typed.
+                                setAddress(
+                                    (typed) =>
+                                        typed ||
+                                        place.display_name.slice(0, 255),
+                                );
+                            }}
+                        />
                         <div className="grid grid-cols-2 gap-2">
                             <Input
                                 name="latitude"
