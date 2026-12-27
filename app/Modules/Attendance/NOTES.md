@@ -47,7 +47,8 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 ### Automatic approval
 
 - Off until the owner turns it on in Settings. It happens when someone clocks out, in any way.
-- Only for a planned shift with no flags, no unanswered early start and no waiting request. An early clock-in of even one minute waits for the owner.
+- Only for a planned shift with no flags and no waiting request.
+- An early clock-in within the allowed time (a setting) is approved as Don't count, so hours start at the planned start. The owner can reopen the record to count it. If the owner already answered, that answer stays.
 - Records already waiting, and ones the owner corrects or reopens, still need the owner.
 
 ### Corrections and approval
@@ -152,7 +153,7 @@ What each planned way still needs:
 
 - Records from before `ClockMethod` was added show “Not known”.
 - Four services because there are four jobs: ClockService (the app's clock), RequestService, RecordService (owner changes) and AttendanceService (reading).
-- An early start of even one minute needs an answer, because the plan says every early start does.
+- An early start of even one minute needs an answer, unless automatic approval answers it.
 - Changing the late or missed clock-out setting also changes the flags on older records.
 - Without a shift there is no planned finish, so an unscheduled record must be clocked out before starting a shift.
 - `is_open` is true or empty, never false, so the unique index allows one open record per person.

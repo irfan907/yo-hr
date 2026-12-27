@@ -2,14 +2,15 @@
 
 namespace App\Modules\Staff;
 
-use App\Enums\PayKind;
 use App\Models\ChangeLog;
 use App\Models\PaidBreakRule;
+use App\Models\PartMonthSalary;
 use App\Models\PayRate;
 use App\Models\PayType;
 use App\Models\Staff;
 use App\Models\StaffPayType;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -32,6 +33,7 @@ class StaffService
 
     /**
      * Put someone on a pay type until their next change, or correct the line that starts on the same day.
+     * It can start on any day. PayService asks the owner for a salary or overtime it can't split.
      */
     public function changePayType(Staff $staff, PayType $payType, CarbonImmutable $startsOn): void
     {
@@ -49,15 +51,7 @@ class StaffService
             $this->refuse('They are already on this pay type then.');
         }
 
-        if ($previous && ! $this->canChangeOn($startsOn, $previous->payType, $payType)) {
-            $this->refuse('This change must start on the 1st of a month. Only a change from one hourly pay type to another can start on any day.');
-        }
-
-        if ($next && ! $this->canChangeOn($next->starts_on, $payType, $next->payType)) {
-            $this->refuse("The change after it starts on {$next->starts_on->format('j M Y')}, which isn’t the 1st of a month. Choose an hourly pay type.");
-        }
-
-        DB::transaction(function () use ($staff, $payType, $startsOn, $sameDay, $replaced) {
+        DB::transaction(function () use ($staff, $payType, $startsOn, $sameDay, $replaced, $next) {
             $line = $sameDay ?? $staff->payHistory()->make(['starts_on' => $startsOn]);
             $line->fill(['pay_type_id' => $payType->id])->save();
             ChangeLog::record(
@@ -66,6 +60,7 @@ class StaffService
                 $replaced ? ['pay_type' => $replaced->payType->name] : null,
                 ['pay_type' => $payType->name, 'starts_on' => $startsOn->toDateString()],
             );
+            $this->clearPartMonthSalaries($staff, $startsOn, $next?->starts_on);
         });
 
         $staff->unsetRelation('payHistory');
@@ -150,11 +145,20 @@ class StaffService
     }
 
     /**
-     * A month has one salary and a week has one overtime rate, so changing to or from those starts on the 1st.
+     * Salaries the owner entered for part of a month, in the months this change affects.
      */
-    private function canChangeOn(CarbonImmutable $day, PayType $from, PayType $to): bool
+    private function clearPartMonthSalaries(Staff $staff, CarbonImmutable $from, ?CarbonImmutable $until): void
     {
-        return $day->day === 1 || ($from->kind === PayKind::Hourly && $to->kind === PayKind::Hourly);
+        $salaries = PartMonthSalary::query()
+            ->where('staff_id', $staff->id)
+            ->whereDate('month_starts_on', '>=', $from->startOfMonth())
+            ->when($until, fn (Builder $query) => $query->whereDate('month_starts_on', '<=', $until))
+            ->get();
+
+        foreach ($salaries as $salary) {
+            ChangeLog::record($staff, 'part month salary cleared', ['amount_pence' => $salary->amount_pence, 'month_starts_on' => $salary->month_starts_on->toDateString()], null, 'The pay type changed');
+            $salary->delete();
+        }
     }
 
     /**

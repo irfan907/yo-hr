@@ -18,7 +18,7 @@ Works out counted hours, weekly overtime and gross pay. The owner sees them on H
 - Only approved records count. Everything left out is listed with the reason.
 - Hourly: approved minutes × the rate on the day the shift started.
 - Salary: yearly salary ÷ 12, in monthly totals only.
-- Someone who started or left partway through a month has no salary worked out. The owner enters the amount.
+- Someone who started, left, or changed to a pay type with a different salary (or none) partway through a month has no salary worked out. The owner enters one amount for the month, shown on the last salaried pay type.
 - One row for each rate. Each amount is rounded to the penny once.
 
 ## Overtime

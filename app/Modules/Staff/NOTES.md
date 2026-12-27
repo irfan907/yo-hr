@@ -15,7 +15,7 @@ The owner sets up pay types and staff records, assigns people to locations and k
 ## Rules
 
 - Hourly rates start on any day, contracted hours and overtime rates on a Monday, salary on the 1st of a month.
-- Someone changes pay type on the 1st of a month, or on any day between two hourly ones.
+- Someone can change pay type on any day. This clears any part-month salary already entered for the months it affects, so the owner enters it again.
 - A pay type needs its amounts before anyone can be given it. Until someone is on it, changing the amounts replaces them.
 - Two people with different pay need two pay types.
 - Saving pay with a start date already in the history corrects that line. The old value is kept in the change log.

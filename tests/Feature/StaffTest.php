@@ -202,23 +202,21 @@ test('salary, contracted hours and overtime rates only change on their allowed d
     'both on a Monday the 1st' => [['yearly_salary' => '33000', 'overtime_rate' => '19'], '2027-02-01', true],
 ]);
 
-test('someone changes to or from a salary on the 1st of a month, and between hourly pay types on any day', function () {
+test('someone can change pay type on any day', function () {
     $staff = makeStaff();
     $salary = makePayType(PayKind::FixedSalary);
     $hourly = makePayType(amounts: ['hourly_rate_pence' => 1400]);
     $change = fn (PayType $to, string $startsOn) => $this->post(route('staff.pay', $staff), ['pay_type_id' => $to->id, 'starts_on' => $startsOn]);
 
-    $change($salary, '2027-01-04')->assertSessionHasErrors('starts_on');
     $change($hourly, '2027-01-06')->assertSessionHasNoErrors();
     $change($hourly, '2027-01-20')->assertSessionHasErrors('starts_on');
-    $change($salary, '2027-02-01')->assertSessionHasNoErrors();
-    // The hourly change after it would then be from a salary, partway through a month.
-    $change($salary, '2026-01-01')->assertSessionHasErrors('starts_on');
+    $change($salary, '2027-02-10')->assertSessionHasNoErrors();
 
     $staff = $staff->fresh();
     expect($staff->payRateOn(CarbonImmutable::parse('2027-01-05'))->hourly_rate_pence)->toBe(1275)
         ->and($staff->payRateOn(CarbonImmutable::parse('2027-01-06'))->hourly_rate_pence)->toBe(1400)
-        ->and($staff->payRateOn(CarbonImmutable::parse('2027-02-01'))->yearly_salary_pence)->toBe(3200000);
+        ->and($staff->payRateOn(CarbonImmutable::parse('2027-02-09'))->hourly_rate_pence)->toBe(1400)
+        ->and($staff->payRateOn(CarbonImmutable::parse('2027-02-10'))->yearly_salary_pence)->toBe(3200000);
 
     $this->get(route('staff.edit', $staff))->assertInertia(fn (Assert $page) => $page
         ->has('staff.pay_history', 3)

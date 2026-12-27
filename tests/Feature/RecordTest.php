@@ -207,6 +207,28 @@ test('a finished record with nothing to check is approved automatically when tha
     expect($record->refresh()->approved_at)->toBeNull();
 });
 
+test('an allowed early clock-in is approved automatically without counting the early time', function (string $in) {
+    turnOnAutoApproval();
+    $record = workShift($in);
+
+    expect($record->approved_at)->not->toBeNull()
+        ->and($record->counts_early_start)->toBeFalse()
+        ->and(app(PayService::class)->countedMinutes($record))->toBe(450);
+})->with(['08:45', '08:59']);
+
+test('an early start beyond the allowed time still waits, with its question unanswered', function () {
+    turnOnAutoApproval();
+    makeShift($this->sam, changes: ['planned_break_minutes' => 0]);
+    $this->travelTo('2026-12-29 08:45');
+    clock('clock-in', $this->sam)->assertOk();
+    // The owner then makes the limit shorter.
+    BusinessSetting::current()->fill(['earliest_clock_in_minutes' => 10])->save();
+    $this->travelTo('2026-12-29 17:00');
+    clock('clock-out', $this->sam)->assertOk();
+
+    expect(AttendanceRecord::sole())->approved_at->toBeNull()->counts_early_start->toBeNull();
+});
+
 test('records wait for the owner while automatic approval is off', function () {
     expect(workShift()->approved_at)->toBeNull();
 });
@@ -216,7 +238,7 @@ test('automatic approval leaves anything to check for the owner', function (stri
 
     expect(workShift($in, $out, $takesBreak)->approved_at)->toBeNull();
 })->with([
-    'early' => ['08:59', '17:00', true],
+    'early and left early' => ['08:50', '16:59', true],
     'late' => ['09:06', '17:00', true],
     'left early' => ['09:00', '16:59', true],
     'finished late' => ['09:00', '17:16', true],

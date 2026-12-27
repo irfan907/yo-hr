@@ -194,6 +194,48 @@ test('a pay type change partway through a week asks the owner to enter the overt
     expect(totalsFor('2027-04-01')['rows'][0]['overtime_pay_pence'])->toBe(1800);
 });
 
+test('a salary that starts or stops partway through a month needs the amount from the owner', function (bool $startsSalary) {
+    $this->actingAs(User::factory()->create());
+    $types = [hourly(1500), manager()];
+    [$first, $second] = $startsSalary ? $types : array_reverse($types);
+    $morgan = makeStaff('Morgan Miles', $first);
+    app(StaffService::class)->changePayType($morgan, $second, CarbonImmutable::parse('2027-05-12'));
+
+    // The months either side are worked out as usual.
+    expect(totalsFor('2027-04-01')['part_months'])->toBe([])
+        ->and(totalsFor('2027-06-01')['part_months'])->toBe([])
+        ->and(array_sum(array_column(totalsFor('2027-04-01')['rows'], 'salary_pence')))->toBe($startsSalary ? 0 : 266667)
+        ->and(array_sum(array_column(totalsFor('2027-06-01')['rows'], 'salary_pence')))->toBe($startsSalary ? 266667 : 0);
+
+    $may = totalsFor('2027-05-01');
+    expect($may['part_months'][0])->toMatchArray(['reason' => 'Pay type changed', 'amount_pence' => null])
+        ->and(array_column($may['warnings'], 'message'))->toContain('Part month: enter the salary amount');
+
+    $this->put(route('pay.part-month', $morgan), ['month' => '2027-05-01', 'amount' => '1500'])->assertSessionHasNoErrors();
+    expect(totalsFor('2027-05-01')['total_pence'])->toBe(150000);
+
+    // Another change in May makes that amount out of date.
+    app(StaffService::class)->changePayType($morgan->fresh(), hourly(1600), CarbonImmutable::parse('2027-05-20'));
+    expect(totalsFor('2027-05-01')['part_months'][0]['amount_pence'])->toBeNull()
+        ->and(ChangeLog::query()->where('action', 'part month salary cleared')->count())->toBe(1);
+})->with(['starts' => true, 'stops' => false]);
+
+test('a change of pay type with the same salary needs no amount', function () {
+    $morgan = makeStaff('Morgan Miles', manager());
+    app(StaffService::class)->changePayType($morgan, makePayType(PayKind::FixedSalary), CarbonImmutable::parse('2027-05-12'));
+
+    expect(totalsFor('2027-05-01')['part_months'])->toBe([])->and(array_sum(array_column(totalsFor('2027-05-01')['rows'], 'salary_pence')))->toBe(266667);
+});
+
+test('changing pay type and back within a week still asks for the overtime', function () {
+    $manager = manager();
+    $morgan = makeStaff('Morgan Miles', $manager);
+    app(StaffService::class)->changePayType($morgan, hourly(1500), CarbonImmutable::parse('2027-05-04'));
+    app(StaffService::class)->changePayType($morgan->fresh(), $manager, CarbonImmutable::parse('2027-05-06'));
+
+    expect(app(PayService::class)->weekOvertime($morgan->fresh(), CarbonImmutable::parse('2027-05-03'))['needs_entry'])->toBeTrue();
+});
+
 test('a weekly total leaves out monthly salary', function () {
     $morgan = makeStaff('Morgan Miles', manager());
     workWeek($morgan, '2027-05-03');

@@ -716,8 +716,10 @@ export default function StaffForm({
                                                 id="starts-hint"
                                                 className="text-sm text-muted-foreground"
                                             >
-                                                The 1st of a month, or any day
-                                                between two hourly pay types.
+                                                Any day. If a salary starts or
+                                                stops partway through a month,
+                                                you enter that month’s salary in
+                                                Hours and pay.
                                             </p>
                                             <InputError
                                                 message={errors.starts_on}

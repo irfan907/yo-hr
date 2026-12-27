@@ -6,6 +6,7 @@ use App\Enums\ClockMethod;
 use App\Enums\RequestStatus;
 use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
+use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
 use App\Models\Shift;
 use App\Models\StaffRequest;
@@ -109,15 +110,24 @@ class RecordService
 
     /**
      * For someone who has just clocked out, if the owner turned automatic approval on.
-     * Anything with a flag, a question, a waiting request or no planned shift still waits for the owner.
+     * An allowed early clock-in is approved too, without counting the early minutes, as before any answer.
+     * Anything else with a flag, a waiting request or no planned shift still waits for the owner.
      */
     public function approveIfNothingToCheck(AttendanceRecord $record): void
     {
         $hasRequest = StaffRequest::query()->where('attendance_record_id', $record->id)->where('status', RequestStatus::Waiting)->exists();
+        $earlyMinutes = $record->earlyMinutes();
+
+        // More than the limit is possible when the shift was moved after they clocked in.
+        if ($earlyMinutes > 0 && $earlyMinutes <= BusinessSetting::current()->earliest_clock_in_minutes) {
+            $record->counts_early_start ??= false;
+        }
 
         if (! $hasRequest && $this->attendanceService->canApproveFromList($record)) {
             $record->fill(['approved_at' => now()]);
             $this->saveWithLog($record, 'record approved automatically', null);
+        } else {
+            $record->discardChanges();
         }
     }
 
