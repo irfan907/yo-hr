@@ -381,7 +381,7 @@ function shownVersion(AttendanceRecord $record): string
     return test()->get(route('records.show', $record))->viewData('page')['props']['record']['version'];
 }
 
-const CHANGED = ['version' => 'This record changed since you opened it. Check the times below, then try again.'];
+const CHANGED = ['version' => 'This record changed since you opened it. Check its times, then try again.'];
 
 test('a record can’t be added over one still open, even at another location', function () {
     $station = makeLocation('Station Road');

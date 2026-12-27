@@ -381,7 +381,7 @@ class RecordService
         $record->refresh();
 
         if ($version !== null && $version !== $this->attendanceService->version($record)) {
-            throw ValidationException::withMessages(['version' => 'This record changed since you opened it. Check the times below, then try again.']);
+            throw ValidationException::withMessages(['version' => 'This record changed since you opened it. Check its times, then try again.']);
         }
     }
 
