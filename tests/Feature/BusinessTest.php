@@ -5,6 +5,7 @@ use App\Models\Location;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -30,8 +31,22 @@ test('guests cannot see or change the settings', function () {
 });
 
 test('there is no public sign-up', function () {
-    $this->get('/register')->assertNotFound();
-    $this->post('/register')->assertNotFound();
+    foreach (['/register', '/admin/register'] as $address) {
+        $this->get($address)->assertNotFound();
+        $this->post($address)->assertNotFound();
+    }
+});
+
+test('the whole admin panel, including login, is under /admin', function () {
+    $this->get('/')->assertRedirect('/admin');
+    $this->get('/admin')->assertRedirect('/admin/login');
+
+    $outside = collect(Route::getRoutes()->getRoutes())
+        ->filter(fn ($route) => array_intersect(['auth', 'auth:web', 'guest:web'], $route->gatherMiddleware()) !== [] && ! str_starts_with($route->uri(), 'admin'))
+        ->map->uri();
+
+    expect($outside->all())->toBe([])
+        ->and(route('staff-invite', 'abc123', false))->toBe('/invite/abc123');
 });
 
 test('settings start with the values in the build plan', function () {

@@ -73,7 +73,7 @@ return [
     |
     */
 
-    'home' => '/settings/business',
+    'home' => '/admin/settings/business',
 
     /*
     |--------------------------------------------------------------------------
@@ -86,7 +86,7 @@ return [
     |
     */
 
-    'prefix' => '',
+    'prefix' => 'admin',
 
     'domain' => null,
 
