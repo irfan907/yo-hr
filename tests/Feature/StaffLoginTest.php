@@ -52,6 +52,14 @@ test('the owner invites someone, who joins and gets access', function () use ($a
     $this->withToken($token)->getJson('/api/me')->assertOk()->assertJson(['name' => 'Sam Shaw']);
 });
 
+test('passwords that do not match are explained when joining and resetting', function () use ($accept) {
+    $wrong = [...$accept, 'password_confirmation' => 'something-else'];
+
+    $this->postJson('/api/invites/'.inviteCode($staff = makeStaff()).'/accept', $wrong)->assertJsonValidationErrors(['password' => 'The passwords don’t match.']);
+    expect($staff->refresh()->inviteStatus())->toBe(InviteStatus::Invited);
+    $this->post(route('staff-password.update'), [...$wrong, 'token' => 'any', 'email' => $staff->email])->assertSessionHasErrors(['password' => 'The passwords don’t match.']);
+});
+
 test('used, expired and replaced invites are refused', function () use ($accept) {
     $staff = makeStaff();
     $replaced = inviteCode($staff);

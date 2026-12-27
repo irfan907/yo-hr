@@ -74,7 +74,7 @@ class ManagersController extends Controller
 
     public function acceptInvite(Request $request, string $code): RedirectResponse
     {
-        $password = $request->validate(['password' => ['required', 'string', Password::default(), 'confirmed']])['password'];
+        $password = $request->validate(['password' => ['required', 'string', Password::default(), 'confirmed']], ['password.confirmed' => 'The passwords don’t match.'])['password'];
 
         if (! $this->managerService->acceptInvite($code, $password)) {
             throw ValidationException::withMessages(['password' => 'This invite has expired or was already used. Ask the owner for a new one.']);

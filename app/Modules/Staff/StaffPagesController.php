@@ -41,7 +41,7 @@ class StaffPagesController extends Controller
             'token' => ['required', 'string'],
             'email' => ['required', 'email'],
             'password' => ['required', 'string', Password::default(), 'confirmed'],
-        ]);
+        ], ['password.confirmed' => 'The passwords don’t match.']);
 
         if (! $this->loginService->resetPassword($validated['email'], $validated['token'], $validated['password'])) {
             throw ValidationException::withMessages(['email' => 'This link has expired or was already used. Ask for a new one in the app.']);
