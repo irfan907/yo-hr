@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\AttendanceRecord;
+use App\Models\BusinessSetting;
 use App\Models\Location;
 use App\Models\Shift;
 use App\Models\Staff;
@@ -12,11 +13,30 @@ use Carbon\CarbonImmutable;
 use function Pest\Laravel\actingAs;
 use function Pest\Laravel\artisan;
 
+it('saves the starting settings and no made-up data, even on the live copy', function () {
+    app()->detectEnvironment(fn () => 'production');
+
+    artisan('db:seed', ['--force' => true])->assertSuccessful();
+
+    expect(BusinessSetting::query()->sole()->brand_name)->toBe(config('app.name'))
+        ->and(User::query()->count())->toBe(0)
+        ->and(Staff::query()->count())->toBe(0)
+        ->and(Location::query()->count())->toBe(0);
+});
+
+it('keeps settings that are already saved', function () {
+    BusinessSetting::current()->fill(['brand_name' => 'Mine', 'late_after_minutes' => 9])->save();
+
+    artisan('db:seed')->assertSuccessful();
+
+    expect(BusinessSetting::query()->sole()->only(['brand_name', 'late_after_minutes']))->toBe(['brand_name' => 'Mine', 'late_after_minutes' => 9]);
+});
+
 // A Monday morning, a Saturday night, just after midnight, and the weeks the clocks change.
 it('adds test data for every part of the system, whatever the day', function (string $now) {
     $this->travelTo(CarbonImmutable::parse($now));
 
-    artisan('db:seed')->assertSuccessful();
+    artisan('db:seed', ['class' => 'DemoSeeder'])->assertSuccessful();
 
     $lastMonday = CarbonImmutable::today()->startOfWeek(CarbonImmutable::MONDAY)->subWeek();
     $lastWeek = app(AttendanceService::class)->list($lastMonday, $lastMonday->addDays(6));
@@ -40,9 +60,9 @@ it('keeps what is already there and adds the test data only once', function () {
     $owner = User::factory()->create();
     $location = Location::query()->create(['name' => 'Mine', 'address' => '3 Mine Road', 'latitude' => 51.5, 'longitude' => -0.1]);
 
-    artisan('db:seed')->assertSuccessful();
+    artisan('db:seed', ['class' => 'DemoSeeder'])->assertSuccessful();
     $counts = [Staff::query()->count(), Shift::query()->count(), Location::query()->count()];
-    artisan('db:seed')->expectsOutputToContain('already here')->assertSuccessful();
+    artisan('db:seed', ['class' => 'DemoSeeder'])->expectsOutputToContain('already here')->assertSuccessful();
 
     expect([Staff::query()->count(), Shift::query()->count(), Location::query()->count()])->toBe($counts)
         ->and(User::query()->sole()->is($owner))->toBeTrue()
@@ -52,6 +72,6 @@ it('keeps what is already there and adds the test data only once', function () {
 it('refuses to add test data to the live copy', function () {
     app()->detectEnvironment(fn () => 'production');
 
-    expect(fn () => artisan('db:seed', ['--force' => true])->run())->toThrow(RuntimeException::class);
+    expect(fn () => artisan('db:seed', ['class' => 'DemoSeeder', '--force' => true])->run())->toThrow(RuntimeException::class);
     expect(Staff::query()->count())->toBe(0);
 });
