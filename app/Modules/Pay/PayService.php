@@ -125,7 +125,7 @@ class PayService
      *     rows: list<array{staff_id: int, staff: string, pay_type: string, kind: string, counted_minutes: int, overtime_minutes: int, hourly_rate_pence: int|null, yearly_salary_pence: int|null, overtime_rate_pence: int|null, salary_pence: int|null, overtime_pay_pence: int, total_pence: int}>,
      *     overtime: list<array<string, mixed>>,
      *     part_months: list<array{staff_id: int, staff: string, amount_pence: int|null, reason: string}>,
-     *     warnings: list<array{staff: string, message: string, record_id: int|null}>,
+     *     warnings: list<array{staff: string, message: string, record_id: int|null, location_id: int|null}>,
      *     total_pence: int
      * }
      */
@@ -142,7 +142,7 @@ class PayService
 
             foreach ($inPeriod as $record) {
                 if ($record->approved_at === null) {
-                    $warnings[] = ['staff' => $staff->name, 'message' => "{$record->day->format('D j M')}: ".($record->clocked_out_at ? 'not approved' : 'no clock-out'), 'record_id' => $record->id];
+                    $warnings[] = ['staff' => $staff->name, 'message' => "{$record->day->format('D j M')}: ".($record->clocked_out_at ? 'not approved' : 'no clock-out'), 'record_id' => $record->id, 'location_id' => $record->location_id];
 
                     continue;
                 }
@@ -163,7 +163,7 @@ class PayService
                 $overtime[] = ['staff_id' => $staff->id, 'staff' => $staff->name, ...array_diff_key($week, ['rate' => true])];
 
                 if ($week['approved_minutes'] === null && ($week['needs_entry'] ? $week['counted_minutes'] > 0 : $week['worked_minutes'] > 0)) {
-                    $warnings[] = ['staff' => $staff->name, 'record_id' => null, 'message' => "Week of {$monday->format('D j M')}: ".($week['needs_entry'] ? 'the pay type changed, so enter any overtime' : 'overtime not approved')];
+                    $warnings[] = ['staff' => $staff->name, 'record_id' => null, 'location_id' => null, 'message' => "Week of {$monday->format('D j M')}: ".($week['needs_entry'] ? 'the pay type changed, so enter any overtime' : 'overtime not approved')];
                 }
             }
 
@@ -178,7 +178,7 @@ class PayService
                 }
 
                 if ($salary === null) {
-                    $warnings[] = ['staff' => $staff->name, 'message' => 'Part month: enter the salary amount', 'record_id' => null];
+                    $warnings[] = ['staff' => $staff->name, 'message' => 'Part month: enter the salary amount', 'record_id' => null, 'location_id' => null];
                 }
 
                 $this->line($lines, $rate)['salary_pence'] = $salary;

@@ -6,6 +6,7 @@ use App\Enums\RequestStatus;
 use App\Enums\RequestType;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -14,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * @property int $id
  * @property int $staff_id
+ * @property int|null $location_id null if nothing says which of their locations it is about
  * @property int|null $attendance_record_id
  * @property RequestType $type
  * @property CarbonImmutable $day the day the shift started
@@ -25,12 +27,28 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable $created_at
  * @property-read Staff $staff
  * @property-read AttendanceRecord|null $attendanceRecord
+ *
+ * @method static Builder<self> at(Location $location)
  */
-#[Fillable(['staff_id', 'attendance_record_id', 'type', 'day', 'time', 'message', 'status', 'owner_note', 'answered_at'])]
+#[Fillable(['staff_id', 'location_id', 'attendance_record_id', 'type', 'day', 'time', 'message', 'status', 'owner_note', 'answered_at'])]
 class StaffRequest extends Model
 {
     /** @var array<string, mixed> */
     protected $attributes = ['status' => 'waiting'];
+
+    /**
+     * The ones a location can see. If it could be about several, each of them can answer it.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeAt(Builder $query, Location $location): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->where('location_id', $location->id)
+            ->orWhere(fn (Builder $query) => $query
+                ->whereNull('location_id')
+                ->whereRelation('staff.locations', 'locations.id', $location->id)));
+    }
 
     /**
      * @return BelongsTo<Staff, $this>

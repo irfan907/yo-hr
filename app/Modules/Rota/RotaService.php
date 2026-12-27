@@ -47,14 +47,10 @@ class RotaService
         $overlaps = $this->overlapping($staff, $startsAt, $endsAt, $shift->id);
 
         if ($overlaps->isNotEmpty() && ! $allowOverlap) {
-            throw ValidationException::withMessages(['overlap' => $overlaps->map(fn (Shift $other) => sprintf(
-                '%s already works %s to %s on %s at %s.',
-                $staff->name,
-                $other->starts_at->format('H:i'),
-                $other->ends_at->format('H:i'),
-                $other->day->format('D j M'),
-                $other->location->name,
-            ))->implode(' ')]);
+            throw ValidationException::withMessages(['overlap' => $overlaps->map(fn (Shift $other) => $other->location_id === $location->id
+                ? "{$staff->name} already works {$other->starts_at->format('H:i')} to {$other->ends_at->format('H:i')} on {$other->day->format('D j M')}."
+                // Locations can have different managers, so say nothing about the other one's rota.
+                : "{$staff->name} is already working elsewhere at this time.")->unique()->implode(' ')]);
         }
 
         $old = $shift->exists ? (clone $shift)->load(['staff', 'location']) : null;
@@ -89,15 +85,10 @@ class RotaService
     }
 
     /**
-     * Save who changed the rota. A shift that moves is removed from one location's history and added to the other's.
+     * Save who changed the rota, for the location's History page.
      */
     private function logChange(?Shift $old, ?Shift $new): void
     {
-        if ($old && $new && $old->location_id !== $new->location_id) {
-            $this->logChange($old, null);
-            $old = null;
-        }
-
         $oldValues = $old ? $this->valuesToLog($old) : null;
         $newValues = $new ? $this->valuesToLog($new) : null;
         $shift = $new ?? $old;
@@ -154,23 +145,26 @@ class RotaService
         return "{$shift->day->format('D j M')}, {$shift->starts_at->format('g:ia')} to {$shift->ends_at->format('g:ia')} at {$shift->location->name}.";
     }
 
-    public function setOff(Staff $staff, CarbonImmutable $day, bool $isOff): void
+    /**
+     * Off at one location. Another location can still plan a shift that day.
+     */
+    public function setOff(Staff $staff, Location $location, CarbonImmutable $day, bool $isOff): void
     {
-        $offDay = OffDay::query()->where('staff_id', $staff->id)->whereDate('day', $day);
+        $offDay = OffDay::query()->where('location_id', $location->id)->where('staff_id', $staff->id)->whereDate('day', $day)->first();
 
-        if (! $isOff) {
-            $offDay->delete();
-
+        if ($isOff === ($offDay !== null)) {
             return;
         }
 
-        if (Shift::query()->where('staff_id', $staff->id)->whereDate('day', $day)->exists()) {
+        if ($isOff && $location->shifts()->where('staff_id', $staff->id)->whereDate('day', $day)->exists()) {
             throw ValidationException::withMessages(['off' => "{$staff->name} has a shift that day. Remove it first."]);
         }
 
-        if ($offDay->doesntExist()) {
-            OffDay::query()->create(['staff_id' => $staff->id, 'day' => $day]);
-        }
+        $isOff
+            ? $offDay = OffDay::query()->create(['location_id' => $location->id, 'staff_id' => $staff->id, 'day' => $day])
+            : $offDay->delete();
+        $values = ['person' => $staff->name, 'day' => $day->format('D j M Y')];
+        ChangeLog::record($offDay, $isOff ? 'marked Off' : 'no longer Off', $isOff ? null : $values, $isOff ? $values : null, locationId: $location->id);
     }
 
     /**
@@ -178,19 +172,18 @@ class RotaService
      *
      * @return array{copied: int, skipped: list<string>}
      */
-    public function copyLastWeek(CarbonImmutable $monday, ?int $locationId): array
+    public function copyLastWeek(CarbonImmutable $monday, Location $location): array
     {
-        return DB::transaction(function () use ($monday, $locationId) {
+        return DB::transaction(function () use ($monday, $location) {
             $lastWeek = Shift::query()
                 ->inWeek($monday->subWeek())
-                ->when($locationId, fn ($query) => $query->where('location_id', $locationId))
+                ->where('location_id', $location->id)
                 ->with(['staff', 'location'])
                 ->orderBy('starts_at')
                 ->get();
 
             $copied = 0;
             $skipped = [];
-            $copiedByLocation = [];
 
             foreach ($lastWeek as $shift) {
                 $day = $shift->day->addWeek();
@@ -212,11 +205,10 @@ class RotaService
                     'ends_at' => $endsAt,
                 ]);
                 $copied++;
-                $copiedByLocation[$shift->location_id] = ($copiedByLocation[$shift->location_id] ?? 0) + 1;
             }
 
-            foreach ($copiedByLocation as $id => $count) {
-                ChangeLog::record($lastWeek->firstOrFail('location_id', $id)->location, 'last week copied', null, ['week_of' => $monday->format('D j M Y'), 'shifts' => $count], locationId: $id);
+            if ($copied > 0) {
+                ChangeLog::record($location, 'last week copied', null, ['week_of' => $monday->format('D j M Y'), 'shifts' => $copied], locationId: $location->id);
             }
 
             return ['copied' => $copied, 'skipped' => $skipped];
@@ -271,8 +263,7 @@ class RotaService
             ->where('staff_id', $staff->id)
             ->whereDate('day', '>=', $firstMonday)
             ->whereDate('day', '<=', $lastSunday)
-            ->get()
-            ->map(fn (OffDay $offDay) => $offDay->day->toDateString());
+            ->get();
         $locations = $staff->locations->where('is_active', true);
         $publishedWeeks = RotaWeek::query()->whereIn('location_id', $locations->pluck('id'))->whereDate('starts_on', '>=', $firstMonday)->get();
 
@@ -283,6 +274,10 @@ class RotaService
             $publishedIds = $publishedWeeks->filter(fn (RotaWeek $week) => $week->starts_on->isSameDay($monday))->pluck('location_id');
             $dates = array_map(fn (int $offset) => $monday->addDays($offset)->toDateString(), range(0, 6));
             $isPublished = $publishedIds->isNotEmpty() || $shifts->hasAny($dates);
+            // Off only when every location that has published this week says so.
+            $isOff = fn (string $date) => $publishedIds->isNotEmpty() && $publishedIds->diff(
+                $offDays->filter(fn (OffDay $offDay) => $offDay->day->toDateString() === $date)->pluck('location_id'),
+            )->isEmpty();
 
             $weeks[] = [
                 'starts_on' => $monday->toDateString(),
@@ -290,7 +285,7 @@ class RotaService
                 'unpublished_locations' => array_values($locations->whereNotIn('id', $publishedIds)->pluck('name')->all()),
                 'days' => array_map(fn (string $date) => [
                     'day' => $date,
-                    'is_off' => $isPublished && $offDays->contains($date),
+                    'is_off' => $isOff($date),
                     'shifts' => ($shifts->get($date) ?? collect())->map(fn (Shift $shift) => [
                         'id' => $shift->id,
                         'start' => $shift->starts_at->format('H:i'),
@@ -376,7 +371,7 @@ class RotaService
             ! $staff->is_active => "{$staff->name} is inactive.",
             ! $location->is_active => "{$location->name} is inactive.",
             ! $staff->locations->contains($location) => "{$staff->name} is not assigned to {$location->name}.",
-            OffDay::query()->where('staff_id', $staff->id)->whereDate('day', $day)->exists() => "{$staff->name} is marked Off that day.",
+            OffDay::query()->where('location_id', $location->id)->where('staff_id', $staff->id)->whereDate('day', $day)->exists() => "{$staff->name} is marked Off that day.",
             default => null,
         };
     }

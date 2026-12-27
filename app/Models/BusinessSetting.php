@@ -12,13 +12,8 @@ use Illuminate\Support\Facades\Storage;
  * @property string|null $logo_path
  * @property string $brand_colour
  * @property Currency $currency
- * @property int $late_after_minutes
- * @property int $earliest_clock_in_minutes
- * @property int $missed_clock_out_minutes
- * @property bool $auto_approves_records finished records with nothing to check
- * @property bool $takes_kiosk_photos
  */
-#[Fillable(['brand_name', 'logo_path', 'brand_colour', 'currency', 'late_after_minutes', 'earliest_clock_in_minutes', 'missed_clock_out_minutes', 'auto_approves_records', 'takes_kiosk_photos'])]
+#[Fillable(['brand_name', 'logo_path', 'brand_colour', 'currency'])]
 class BusinessSetting extends Model
 {
     /**
@@ -29,11 +24,6 @@ class BusinessSetting extends Model
     protected $attributes = [
         'brand_colour' => '#1d4ed8',
         'currency' => 'GBP',
-        'late_after_minutes' => 5,
-        'earliest_clock_in_minutes' => 15,
-        'missed_clock_out_minutes' => 120,
-        'auto_approves_records' => false,
-        'takes_kiosk_photos' => true,
     ];
 
     protected static function booted(): void
@@ -44,7 +34,7 @@ class BusinessSetting extends Model
 
     /**
      * The one settings row, or the starting values if nothing has been saved yet.
-     * It is read once in each request or job, because every attendance record needs it.
+     * It is read once in each request or job, because every page needs it.
      */
     public static function current(): self
     {
@@ -80,11 +70,6 @@ class BusinessSetting extends Model
     {
         return [
             'currency' => Currency::class,
-            'late_after_minutes' => 'integer',
-            'earliest_clock_in_minutes' => 'integer',
-            'missed_clock_out_minutes' => 'integer',
-            'auto_approves_records' => 'boolean',
-            'takes_kiosk_photos' => 'boolean',
         ];
     }
 }

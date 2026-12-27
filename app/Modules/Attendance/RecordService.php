@@ -6,7 +6,6 @@ use App\Enums\ClockMethod;
 use App\Enums\RequestStatus;
 use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
-use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
 use App\Models\Shift;
 use App\Models\Staff;
@@ -72,12 +71,8 @@ class RecordService
             throw ValidationException::withMessages(['clocked_in' => 'This shift already has a record.']);
         }
 
-        if ($shift && $shift->location_id !== $who['location_id']) {
-            throw ValidationException::withMessages(['location_id' => "This shift is at {$shift->location->name}."]);
-        }
-
         if (! $shift && Staff::query()->whereKey($who['staff_id'])->whereRelation('locations', 'locations.id', $who['location_id'])->doesntExist()) {
-            throw ValidationException::withMessages(['location_id' => 'This person is not assigned to this location.']);
+            throw ValidationException::withMessages(['staff_id' => 'This person is not assigned to this location.']);
         }
 
         return DB::transaction(function () use ($who, $times, $shift) {
@@ -94,6 +89,30 @@ class RecordService
             $this->notifyCorrected($record);
 
             return $record;
+        });
+    }
+
+    /**
+     * The record was made at the wrong location. Its shift is at the old one, so it is left behind.
+     */
+    public function move(AttendanceRecord $record, int $locationId, string $reason): void
+    {
+        $this->refuseIfLocked($record);
+        $from = $record->location;
+        $to = $record->staff->locations->where('is_active', true)->firstWhere('id', $locationId);
+
+        if (! $to || $to->is($from)) {
+            throw ValidationException::withMessages(['location_id' => "Choose another location {$record->staff->name} works at."]);
+        }
+
+        DB::transaction(function () use ($record, $from, $to, $reason) {
+            // Without a shift there is no planned start to be early for.
+            $record->update(['location_id' => $to->id, 'shift_id' => null, 'counts_early_start' => null]);
+            $record->setRelation('location', $to)->unsetRelation('shift');
+            StaffRequest::query()->where('attendance_record_id', $record->id)->where('status', RequestStatus::Waiting)->update(['location_id' => $to->id]);
+            ChangeLog::record($record, 'record moved', ['location' => $from->name], ['location' => $to->name], $reason);
+            $this->payService->clearOvertimeApproval($record);
+            $this->notifyCorrected($record);
         });
     }
 
@@ -128,7 +147,7 @@ class RecordService
         $earlyMinutes = $record->earlyMinutes();
 
         // More than the limit is possible when the shift was moved after they clocked in.
-        if ($earlyMinutes > 0 && $earlyMinutes <= BusinessSetting::current()->earliest_clock_in_minutes) {
+        if ($earlyMinutes > 0 && $earlyMinutes <= $record->location->earliest_clock_in_minutes) {
             $record->counts_early_start ??= false;
         }
 

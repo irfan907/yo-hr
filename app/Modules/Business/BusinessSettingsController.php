@@ -22,11 +22,6 @@ class BusinessSettingsController extends Controller
                 'brand_name',
                 'brand_colour',
                 'currency',
-                'late_after_minutes',
-                'earliest_clock_in_minutes',
-                'missed_clock_out_minutes',
-                'auto_approves_records',
-                'takes_kiosk_photos',
             ]),
             'currencies' => array_map(fn (Currency $currency) => [
                 'code' => $currency->value,
@@ -43,11 +38,6 @@ class BusinessSettingsController extends Controller
             'remove_logo' => ['boolean'],
             'brand_colour' => ['required', 'regex:/\A#[0-9a-f]{6}\z/i'],
             'currency' => ['required', Rule::enum(Currency::class)],
-            'late_after_minutes' => ['required', 'integer', 'between:0,120'],
-            'earliest_clock_in_minutes' => ['required', 'integer', 'between:0,240'],
-            'missed_clock_out_minutes' => ['required', 'integer', 'between:1,1440'],
-            'auto_approves_records' => ['required', 'boolean'],
-            'takes_kiosk_photos' => ['required', 'boolean'],
         ], [
             'brand_colour.regex' => 'Enter a colour code like #1d4ed8.',
         ]);

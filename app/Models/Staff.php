@@ -8,6 +8,7 @@ use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -31,6 +32,8 @@ use Laravel\Sanctum\HasApiTokens;
  * @property bool $can_use_kiosk_mode whether they can turn a tablet into a kiosk
  * @property-read Collection<int, Location> $locations
  * @property-read Collection<int, StaffPayType> $payHistory
+ *
+ * @method static Builder<self> knownAt(Location $location)
  */
 #[Fillable(['name', 'email', 'phone', 'job_role', 'start_date', 'left_on', 'is_active'])]
 #[Hidden(['password', 'invite_token_hash', 'kiosk_pin_hash'])]
@@ -49,6 +52,19 @@ class Staff extends Authenticatable
     public function locations(): BelongsToMany
     {
         return $this->belongsToMany(Location::class)->orderBy('name');
+    }
+
+    /**
+     * Everyone who works at a location, and anyone who used to and still has shifts or records there.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeKnownAt(Builder $query, Location $location): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->whereRelation('locations', 'locations.id', $location->id)
+            ->orWhereIn('id', $location->shifts()->select('staff_id'))
+            ->orWhereIn('id', $location->records()->select('staff_id')));
     }
 
     /**

@@ -7,12 +7,14 @@ use App\Enums\RequestStatus;
 use App\Enums\RequestType;
 use App\Models\AttendanceRecord;
 use App\Models\ChangeLog;
+use App\Models\Location;
 use App\Models\Shift;
 use App\Models\Staff;
 use App\Models\StaffRequest;
 use App\Modules\Pay\PayService;
 use App\Notifications\StaffAlert;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -29,10 +31,14 @@ class RequestService
      */
     public function send(Staff $staff, array $details): StaffRequest
     {
+        $day = CarbonImmutable::parse($details['day']);
+        $record = $this->findRecord($staff, $details['type'], $day, null);
+
         return StaffRequest::query()->create([
             ...$details,
             'staff_id' => $staff->id,
-            'attendance_record_id' => $this->findRecord($staff, $details['type'], CarbonImmutable::parse($details['day']))?->id,
+            'attendance_record_id' => $record?->id,
+            'location_id' => $record->location_id ?? $this->findLocationId($staff, $details['type'], $day),
         ]);
     }
 
@@ -52,6 +58,7 @@ class RequestService
             if ($record) {
                 StaffRequest::query()->create([
                     'staff_id' => $staff->id,
+                    'location_id' => $record->location_id,
                     'attendance_record_id' => $record->id,
                     'type' => $isClockIn ? RequestType::LocationClockIn : RequestType::LocationClockOut,
                     'day' => $record->day,
@@ -65,11 +72,12 @@ class RequestService
     /**
      * Accept the time, or a different one if the owner changed it.
      */
-    public function accept(StaffRequest $request, ?string $time, ?string $note): void
+    public function accept(StaffRequest $request, Location $location, ?string $time, ?string $note): void
     {
         $this->refuseIfAnswered($request);
 
-        DB::transaction(function () use ($request, $time, $note) {
+        DB::transaction(function () use ($request, $location, $time, $note) {
+            $request->location_id = $location->id;
             $isChanged = $time !== $request->time;
 
             if ($request->type->setsTime()) {
@@ -80,11 +88,12 @@ class RequestService
         });
     }
 
-    public function reject(StaffRequest $request, ?string $note): void
+    public function reject(StaffRequest $request, Location $location, ?string $note): void
     {
         $this->refuseIfAnswered($request);
 
-        DB::transaction(function () use ($request, $note) {
+        DB::transaction(function () use ($request, $location, $note) {
+            $request->location_id = $location->id;
             $record = $request->attendanceRecord;
 
             if ($record && $request->type === RequestType::LocationClockIn) {
@@ -105,7 +114,7 @@ class RequestService
 
     private function applyTime(StaffRequest $request, string $time, bool $isChanged, ?string $note): void
     {
-        $record = $request->attendanceRecord ?? $this->findRecord($request->staff, $request->type, $request->day);
+        $record = $request->attendanceRecord ?? $this->findRecord($request->staff, $request->type, $request->day, $request->location_id);
         $reason = $note ?? $request->type->label();
 
         if ($request->type->isLocationCheck() && ! $isChanged && $record) {
@@ -132,7 +141,7 @@ class RequestService
      */
     private function addRecord(StaffRequest $request, string $time, string $reason): AttendanceRecord
     {
-        $shift = $this->shiftsWithoutRecord($request->staff, $request->day)->first()
+        $shift = $this->shiftsWithoutRecord($request->staff, $request->day, $request->location_id)->first()
             ?? throw ValidationException::withMessages(['time' => "{$request->staff->name} has no shift or record that day. Add the shift to the rota first."]);
 
         $record = AttendanceRecord::query()->create([
@@ -153,11 +162,13 @@ class RequestService
 
     /**
      * The record a request is most likely about.
+     *
+     * @param  int|null  $locationId  null before anyone has answered, when it could be at any of theirs
      */
-    private function findRecord(Staff $staff, RequestType $type, CarbonImmutable $day): ?AttendanceRecord
+    private function findRecord(Staff $staff, RequestType $type, CarbonImmutable $day, ?int $locationId): ?AttendanceRecord
     {
         // A shift with no record means that shift is the one they forgot.
-        if ($type === RequestType::ForgotClockIn && $this->shiftsWithoutRecord($staff, $day)->isNotEmpty()) {
+        if ($type === RequestType::ForgotClockIn && $this->shiftsWithoutRecord($staff, $day, $locationId)->isNotEmpty()) {
             return null;
         }
 
@@ -165,18 +176,40 @@ class RequestService
             ->where('staff_id', $staff->id)
             ->whereDate('day', $day)
             ->whereNull('rejected_at')
+            ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId))
             ->orderBy('clocked_in_at')
             ->get();
+        $unfinished = $records->last(fn (AttendanceRecord $record) => $record->clocked_out_at === null);
 
-        return $type === RequestType::ForgotClockOut
-            ? $records->last(fn (AttendanceRecord $record) => $record->clocked_out_at === null) ?? $records->last()
-            : $records->first();
+        if ($type === RequestType::ForgotClockOut && $unfinished) {
+            return $unfinished;
+        }
+
+        // Worked at two locations that day, so don't guess which one this is about.
+        if ($records->unique('location_id')->count() > 1) {
+            return null;
+        }
+
+        return $type === RequestType::ForgotClockOut ? $records->last() : $records->first();
+    }
+
+    /**
+     * Where a request without a record belongs, or null if it could be several places.
+     */
+    private function findLocationId(Staff $staff, RequestType $type, CarbonImmutable $day): ?int
+    {
+        $shifts = $type === RequestType::ForgotClockIn
+            ? $this->shiftsWithoutRecord($staff, $day, null)
+            : Shift::query()->where('staff_id', $staff->id)->whereNotNull('published_at')->whereDate('day', $day)->get();
+        $places = $shifts->isEmpty() ? $staff->locations->where('is_active', true)->pluck('id') : $shifts->pluck('location_id')->unique();
+
+        return $places->count() === 1 ? $places->first() : null;
     }
 
     /**
      * @return Collection<int, Shift>
      */
-    private function shiftsWithoutRecord(Staff $staff, CarbonImmutable $day): Collection
+    private function shiftsWithoutRecord(Staff $staff, CarbonImmutable $day, ?int $locationId): Collection
     {
         return Shift::query()
             ->where('staff_id', $staff->id)
@@ -184,6 +217,7 @@ class RequestService
             ->whereDate('day', $day)
             ->where('starts_at', '<=', now()->utc())
             ->whereDoesntHave('attendanceRecord')
+            ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId))
             ->orderBy('starts_at')
             ->get();
     }

@@ -3,6 +3,7 @@
 namespace App\Modules\Attendance;
 
 use App\Http\Controllers\Controller;
+use App\Models\Location;
 use App\Models\StaffRequest;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,8 +15,10 @@ use Inertia\Inertia;
  */
 class RequestsController extends Controller
 {
-    public function update(Request $request, StaffRequest $staffRequest, RequestService $requestService): RedirectResponse
+    public function update(Request $request, Location $location, StaffRequest $staffRequest, RequestService $requestService): RedirectResponse
     {
+        abort_unless(StaffRequest::query()->at($location)->whereKey($staffRequest->id)->exists(), 404);
+
         $validated = $request->validate([
             'decision' => ['required', Rule::in(['accept', 'reject'])],
             'time' => ['nullable', 'date_format:H:i'],
@@ -24,8 +27,8 @@ class RequestsController extends Controller
         $note = $validated['note'] ?? null;
 
         $validated['decision'] === 'accept'
-            ? $requestService->accept($staffRequest, $validated['time'] ?? null, $note)
-            : $requestService->reject($staffRequest, $note);
+            ? $requestService->accept($staffRequest, $location, $validated['time'] ?? null, $note)
+            : $requestService->reject($staffRequest, $location, $note);
         Inertia::flash('toast', ['type' => 'success', 'message' => "Request {$staffRequest->status->value}."]);
 
         return back();

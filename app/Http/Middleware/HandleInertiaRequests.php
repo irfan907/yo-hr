@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\BusinessSetting;
+use App\Models\Location;
 use App\Modules\Business\TestTools;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -38,6 +39,7 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $settings = BusinessSetting::current();
+        $location = $request->route('location');
 
         return [
             ...parent::share($request),
@@ -46,6 +48,9 @@ class HandleInertiaRequests extends Middleware
                 'logoUrl' => $settings->logoUrl(),
             ],
             'currency' => $settings->currency->value,
+            // The one being managed, from the page's address, and the ones to switch to.
+            'location' => $location instanceof Location ? $location->only(['id', 'name', 'is_active']) : null,
+            'locationChoices' => fn () => $request->user() ? Location::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']) : [],
             'hasTestTools' => TestTools::isEnabled(),
             'auth' => [
                 'user' => $request->user(),

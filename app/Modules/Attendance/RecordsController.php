@@ -21,65 +21,63 @@ class RecordsController extends Controller
 {
     public function __construct(private AttendanceService $attendanceService, private RecordService $recordService) {}
 
-    public function show(AttendanceRecord $record): Response
+    public function show(Location $location, AttendanceRecord $record): Response
     {
-        return Inertia::render('attendance/record', $this->attendanceService->details($record));
+        return Inertia::render('attendance/record', [
+            ...$this->attendanceService->details($record),
+            // Where it can be moved, if it was recorded at the wrong one.
+            'otherLocations' => $record->staff->locations->where('is_active', true)->whereNotIn('id', [$location->id])->values()->map->only(['id', 'name']),
+        ]);
     }
 
-    public function create(Request $request): Response
+    public function create(Request $request, Location $location): Response
     {
         $shiftId = $request->validate(['shift' => ['nullable', 'integer']])['shift'] ?? null;
-        $shift = $shiftId ? Shift::query()->whereKey($shiftId)->whereDoesntHave('attendanceRecord')->firstOrFail() : null;
+        $shift = $shiftId ? $location->shifts()->whereKey($shiftId)->whereDoesntHave('attendanceRecord')->firstOrFail() : null;
 
         return Inertia::render('attendance/create', [
             'shift' => $shift ? [
                 'id' => $shift->id,
                 'staff_id' => $shift->staff_id,
-                'location_id' => $shift->location_id,
                 'clocked_in' => $shift->starts_at->format('Y-m-d\TH:i'),
                 'clocked_out' => $shift->ends_at->format('Y-m-d\TH:i'),
             ] : null,
-            'staff' => Staff::query()->with('locations')->orderBy('name')->get()->map(fn (Staff $person) => [
-                ...$person->only(['id', 'name']),
-                'location_ids' => $person->locations->pluck('id'),
-            ]),
-            'locations' => Location::query()->orderBy('name')->get(['id', 'name']),
+            'staff' => Staff::query()->knownAt($location)->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, Location $location): RedirectResponse
     {
         $who = $request->validate([
             'staff_id' => ['required', 'integer', Rule::exists(Staff::class, 'id')],
-            'location_id' => ['required', 'integer', Rule::exists(Location::class, 'id')],
-            'shift_id' => ['nullable', 'integer', Rule::exists(Shift::class, 'id')->where('staff_id', $request->integer('staff_id'))],
-        ], attributes: ['staff_id' => 'person', 'location_id' => 'location']);
+            'shift_id' => ['nullable', 'integer', Rule::exists(Shift::class, 'id')->where('staff_id', $request->integer('staff_id'))->where('location_id', $location->id)],
+        ], attributes: ['staff_id' => 'person']);
         $times = $this->validateTimes($request, needsClockOut: true);
 
         $record = $this->recordService->add([
             'staff_id' => (int) $who['staff_id'],
-            'location_id' => (int) $who['location_id'],
+            'location_id' => $location->id,
             'shift_id' => isset($who['shift_id']) ? (int) $who['shift_id'] : null,
         ], $times);
 
         return $this->backToRecord($record, 'Record added.');
     }
 
-    public function update(Request $request, AttendanceRecord $record): RedirectResponse
+    public function update(Request $request, Location $location, AttendanceRecord $record): RedirectResponse
     {
         $this->recordService->correct($record, $this->validateTimes($request, needsClockOut: false));
 
         return $this->backToRecord($record, 'Record corrected.');
     }
 
-    public function approve(AttendanceRecord $record): RedirectResponse
+    public function approve(Location $location, AttendanceRecord $record): RedirectResponse
     {
         $this->recordService->approve($record);
 
         return $this->backToRecord($record, 'Record approved.');
     }
 
-    public function reopen(Request $request, AttendanceRecord $record): RedirectResponse
+    public function reopen(Request $request, Location $location, AttendanceRecord $record): RedirectResponse
     {
         $reason = $request->validate(['reason' => ['required', 'string', 'max:500']])['reason'];
         $this->recordService->reopen($record, $reason);
@@ -88,11 +86,25 @@ class RecordsController extends Controller
     }
 
     /**
+     * For a record at the wrong location. It opens at the new one.
+     */
+    public function move(Request $request, Location $location, AttendanceRecord $record): RedirectResponse
+    {
+        $validated = $request->validate([
+            'location_id' => ['required', 'integer'],
+            'reason' => ['required', 'string', 'max:500'],
+        ], ['reason.required' => 'Give a reason. It stays with the record.', 'location_id.required' => 'Choose a location.']);
+        $this->recordService->move($record, (int) $validated['location_id'], $validated['reason']);
+
+        return $this->backToRecord($record, "Record moved to {$record->location->name}.");
+    }
+
+    /**
      * Approve several from the list. Any with something to look at are left for the owner to open.
      */
-    public function approveMany(Request $request): RedirectResponse
+    public function approveMany(Request $request, Location $location): RedirectResponse
     {
-        $records = $this->validateRecords($request);
+        $records = $this->validateRecords($request, $location);
         $approved = $records->filter(fn (AttendanceRecord $record) => $this->attendanceService->canApproveFromList($record))
             ->each(fn (AttendanceRecord $record) => $this->recordService->approve($record))
             ->count();
@@ -101,10 +113,10 @@ class RecordsController extends Controller
         return $this->backToList("{$approved} approved.".($left ? " {$left} must be opened first." : ''));
     }
 
-    public function answerEarlyStarts(Request $request): RedirectResponse
+    public function answerEarlyStarts(Request $request, Location $location): RedirectResponse
     {
         $counts = $request->validate(['counts' => ['required', 'boolean']])['counts'];
-        $answered = $this->validateRecords($request)
+        $answered = $this->validateRecords($request, $location)
             ->filter(fn (AttendanceRecord $record) => $record->earlyMinutes() > 0 && ! $record->approved_at && ! $record->rejected_at)
             ->each(fn (AttendanceRecord $record) => $this->recordService->answerEarlyStart($record, (bool) $counts))
             ->count();
@@ -115,11 +127,11 @@ class RecordsController extends Controller
     /**
      * @return Collection<int, AttendanceRecord>
      */
-    private function validateRecords(Request $request): Collection
+    private function validateRecords(Request $request, Location $location): Collection
     {
         $ids = $request->validate(['ids' => ['required', 'array'], 'ids.*' => ['integer']])['ids'];
 
-        return AttendanceRecord::query()->whereKey($ids)->with(['shift', 'breaks'])->get();
+        return $location->records()->whereKey($ids)->with(['shift', 'breaks', 'location'])->get();
     }
 
     /**
@@ -151,7 +163,7 @@ class RecordsController extends Controller
     {
         Inertia::flash('toast', ['type' => 'success', 'message' => $message]);
 
-        return to_route('records.show', $record);
+        return to_route('records.show', ['location' => $record->location_id, 'record' => $record]);
     }
 
     private function backToList(string $message): RedirectResponse

@@ -5,7 +5,6 @@ namespace App\Modules\Attendance;
 use App\Enums\ClockMethod;
 use App\Models\AttendanceBreak;
 use App\Models\AttendanceRecord;
-use App\Models\BusinessSetting;
 use App\Models\Location;
 use App\Models\Shift;
 use App\Models\Staff;
@@ -65,7 +64,7 @@ class ClockService
             DB::transaction(function () use ($record, $position, $method) {
                 $this->finishRecord($record, $position, $method, isProvisional: false);
 
-                if (BusinessSetting::current()->auto_approves_records) {
+                if ($record->location->auto_approves_records) {
                     $this->recordService->approveIfNothingToCheck($record->refresh());
                 }
             });
@@ -257,9 +256,14 @@ class ClockService
      */
     private function shiftsReadyToStart(Staff $staff): Collection
     {
-        $latestStart = now()->addMinutes(BusinessSetting::current()->earliest_clock_in_minutes);
+        // Each location has its own limit, so look as far ahead as any of them can.
+        $latestStart = now()->addMinutes(Location::LONGEST_EARLY_CLOCK_IN_MINUTES);
 
-        return $this->shiftsToCome($staff)->where('starts_at', '<=', $latestStart->utc())->get();
+        return $this->shiftsToCome($staff)
+            ->where('starts_at', '<=', $latestStart->utc())
+            ->get()
+            ->filter(fn (Shift $shift) => $this->opensAt($shift)->lte(now()))
+            ->values();
     }
 
     /**
@@ -329,7 +333,7 @@ class ClockService
 
     private function opensAt(Shift $shift): CarbonImmutable
     {
-        return $shift->starts_at->subMinutes(BusinessSetting::current()->earliest_clock_in_minutes);
+        return $shift->starts_at->subMinutes($shift->location->earliest_clock_in_minutes);
     }
 
     /**
