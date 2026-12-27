@@ -350,3 +350,24 @@ test('a record cannot be moved once approved, or to a place the person does not 
 
     expect($record->refresh()->location_id)->not->toBe($other->id)->and($record->shift_id)->not->toBeNull();
 });
+
+test('a manager’s own hours wait for approval, unless the owner allows it for them', function (array $login, bool $managesLocation, bool $isApproved) {
+    turnOnAutoApproval();
+    $this->sam->update(['email' => 'sam@example.com']);
+    $locations = $managesLocation ? [$this->sam->locations->first()] : [];
+    User::factory()->manager(...$locations)->create($login + ['staff_id' => $this->sam->id]);
+
+    expect(workShift()->approved_at !== null)->toBe($isApproved);
+})->with([
+    'not allowed' => [[], true, false],
+    'not allowed, linked by email' => [['staff_id' => null, 'email' => 'sam@example.com'], true, false],
+    'allowed' => [['auto_approves_own_hours' => true], true, true],
+    'access ended' => [[], false, true],
+]);
+
+test('someone else’s hours are still approved automatically when their manager’s wait', function () {
+    turnOnAutoApproval();
+    User::factory()->manager($this->sam->locations->first())->create(['staff_id' => makeStaff('Morgan Miles')->id]);
+
+    expect(workShift()->approved_at)->not->toBeNull();
+});

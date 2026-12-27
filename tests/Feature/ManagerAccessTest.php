@@ -303,7 +303,7 @@ test('taking away the last location ends access at once', function () {
     $manager = managerOf($this->high);
     $this->actingAs($manager)->get(route('attendance.today', $this->high))->assertOk();
 
-    $this->actingAs($this->owner)->put(route('managers.update', $manager), ['name' => 'Morgan Miles', 'email' => $manager->email, 'can_manage_pay' => '0', 'location_ids' => []])->assertSessionHasNoErrors();
+    $this->actingAs($this->owner)->put(route('managers.update', $manager), ['name' => 'Morgan Miles', 'email' => $manager->email, 'can_manage_pay' => '0', 'auto_approves_own_hours' => '0', 'location_ids' => []])->assertSessionHasNoErrors();
 
     $this->actingAs($manager->fresh())->get(route('attendance.today', $this->high))->assertNotFound();
     $this->get(route('home'))->assertInertia(fn (Assert $page) => $page->component('business/choose-location')->has('choices', 0));
