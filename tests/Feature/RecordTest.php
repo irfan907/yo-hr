@@ -1,9 +1,10 @@
 <?php
 
 use App\Enums\ClockMethod;
+use App\Enums\RequestType;
 use App\Models\AttendanceRecord;
-use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
+use App\Models\StaffRequest;
 use App\Models\User;
 use App\Modules\Pay\PayService;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -98,7 +99,7 @@ test('approving together leaves flagged records to be opened', function () {
     expect($clean->refresh()->approved_at)->not->toBeNull()->and($late->refresh()->approved_at)->toBeNull();
 
     $this->put(route('records.approve', $late))->assertSessionHasNoErrors();
-    $this->get(route('home'))->assertInertia(fn (Assert $page) => $page->has('toCheck', 0));
+    $this->get(route('attendance.today'))->assertInertia(fn (Assert $page) => $page->has('toCheck', 0));
     $this->get(route('attendance.index', ['show' => 'not_approved']))->assertInertia(fn (Assert $page) => $page->has('records', 0));
 });
 
@@ -116,7 +117,7 @@ test('an approved record is locked until it is reopened with a reason', function
 
 test('a missing record can be added for a shift, once', function () {
     $shift = makeShift($this->sam);
-    $input = ['staff_id' => $this->sam->id, 'location_id' => $shift->location_id, 'shift_id' => $shift->id, ...times()];
+    $input = ['staff_id' => $this->sam->id, 'shift_id' => $shift->id, ...times()];
 
     $this->get(route('records.create', ['shift' => $shift->id]))->assertInertia(fn (Assert $page) => $page->where('shift.clocked_in', '2026-12-29T09:00'));
     $this->post(route('records.store'), $input)->assertSessionHasNoErrors();
@@ -186,7 +187,7 @@ function workShift(string $in = '09:00', string $out = '17:00', bool $takesBreak
 
 function turnOnAutoApproval(): void
 {
-    BusinessSetting::current()->fill(['auto_approves_records' => true])->save();
+    test()->sam->locations->first()->update(['auto_approves_records' => true]);
 }
 
 test('a finished record with nothing to check is approved automatically when that is on', function () {
@@ -222,7 +223,7 @@ test('an early start beyond the allowed time still waits, with its question unan
     $this->travelTo('2026-12-29 08:45');
     clock('clock-in', $this->sam)->assertOk();
     // The owner then makes the limit shorter.
-    BusinessSetting::current()->fill(['earliest_clock_in_minutes' => 10])->save();
+    $this->sam->locations->first()->update(['earliest_clock_in_minutes' => 10]);
     $this->travelTo('2026-12-29 17:00');
     clock('clock-out', $this->sam)->assertOk();
 
@@ -280,13 +281,72 @@ test('a time the owner enters is marked as theirs', function () {
 test('an added record must be at the shift’s location, or one the person is assigned to', function () {
     $shift = makeShift($this->sam);
     $other = makeLocation('Station Road');
-    $input = ['staff_id' => $this->sam->id, 'location_id' => $other->id, ...times()];
+    $input = ['staff_id' => $this->sam->id, ...times()];
 
-    $this->post(route('records.store'), [...$input, 'shift_id' => $shift->id])->assertSessionHasErrors(['location_id' => 'This shift is at High Street.']);
-    $this->post(route('records.store'), $input)->assertSessionHasErrors(['location_id' => 'This person is not assigned to this location.']);
+    $this->post(route('records.store', $other), [...$input, 'shift_id' => $shift->id])->assertSessionHasErrors('shift_id');
+    $this->post(route('records.store', $other), $input)->assertSessionHasErrors(['staff_id' => 'This person is not assigned to this location.']);
     expect(AttendanceRecord::count())->toBe(0);
 
     $this->sam->locations()->attach($other);
-    $this->post(route('records.store'), $input)->assertSessionHasNoErrors();
+    $this->post(route('records.store', $other), $input)->assertSessionHasNoErrors();
     expect(AttendanceRecord::sole()->location_id)->toBe($other->id);
+});
+
+test('a record of another location is not found', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:00', '2026-12-29 17:00');
+    $other = makeLocation('Station Road');
+    $this->sam->locations()->attach($other);
+
+    $this->get(route('records.show', [$other, $record]))->assertNotFound();
+    $this->put(route('records.update', [$other, $record]), times(['clocked_out' => '2026-12-29T16:00']))->assertNotFound();
+    $this->put(route('records.approve', [$other, $record]))->assertNotFound();
+    $this->put(route('records.reopen', [$other, $record]), ['reason' => 'Wrong'])->assertNotFound();
+    $this->put(route('records.move', [$other, $record]), ['location_id' => $other->id, 'reason' => 'Wrong'])->assertNotFound();
+    // Together, records of another location are left out.
+    $this->put(route('records.approve-many', $other), ['ids' => [$record->id]]);
+
+    expect($record->refresh()->approved_at)->toBeNull()->and($record->clocked_out_at->format('H:i'))->toBe('17:00');
+});
+
+test('automatic approval is on only where it was turned on', function () {
+    $other = makeLocation('Station Road');
+    $other->update(['auto_approves_records' => true]);
+
+    expect(workShift()->approved_at)->toBeNull();
+});
+
+test('a record at the wrong location can be moved, with a reason', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 08:45', '2026-12-29 17:00', changes: ['counts_early_start' => true]);
+    $right = makeLocation('Station Road');
+    $this->sam->locations()->attach([$right->id, ($closed = makeLocation('Closed shop'))->id]);
+    $closed->update(['is_active' => false]);
+    $request = StaffRequest::query()->create(['staff_id' => $this->sam->id, 'location_id' => $record->location_id, 'attendance_record_id' => $record->id, 'type' => RequestType::Other, 'day' => '2026-12-29', 'message' => 'Wrong place']);
+
+    $this->get(route('records.show', $record))->assertInertia(fn (Assert $page) => $page
+        ->where('otherLocations', [['id' => $right->id, 'name' => 'Station Road']]));
+    $this->put(route('records.move', $record), ['location_id' => $right->id, 'reason' => ''])->assertSessionHasErrors('reason');
+    $this->put(route('records.move', $record), ['location_id' => $right->id, 'reason' => 'Covered there'])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('records.show', [$right, $record]));
+
+    expect($record->refresh())->location_id->toBe($right->id)->shift_id->toBeNull()->counts_early_start->toBeNull()
+        ->and($record->clocked_in_at->format('H:i'))->toBe('08:45')
+        ->and($request->refresh()->location_id)->toBe($right->id);
+    $this->get(route('records.show', [$right, $record]))->assertInertia(fn (Assert $page) => $page
+        ->where('history.0.action', 'Moved to another location')->where('history.0.reason', 'Covered there')
+        ->where('history.0.changes', [['label' => 'Location', 'old' => 'High Street', 'new' => 'Station Road']]));
+});
+
+test('a record cannot be moved once approved, or to a place the person does not work', function () {
+    $record = makeRecord(makeShift($this->sam), '2026-12-29 09:00', '2026-12-29 17:00');
+    $other = makeLocation('Station Road');
+    $move = fn (int $locationId) => $this->put(route('records.move', $record), ['location_id' => $locationId, 'reason' => 'Covered there']);
+
+    $move($other->id)->assertSessionHasErrors('location_id');
+    $move($record->location_id)->assertSessionHasErrors('location_id');
+    $this->sam->locations()->attach($other);
+    $record->update(['approved_at' => now()]);
+    $move($other->id)->assertSessionHasErrors();
+
+    expect($record->refresh()->location_id)->not->toBe($other->id)->and($record->shift_id)->not->toBeNull();
 });

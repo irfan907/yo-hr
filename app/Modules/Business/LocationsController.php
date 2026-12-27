@@ -2,13 +2,16 @@
 
 namespace App\Modules\Business;
 
+use App\Enums\RequestStatus;
 use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\ChangeLog;
 use App\Models\Location;
 use App\Models\Shift;
 use App\Models\Staff;
+use App\Models\StaffRequest;
 use App\Modules\Rota\RotaService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,8 +24,36 @@ class LocationsController extends Controller
 {
     private const HISTORY_LIMIT = 200;
 
-    /** What the History page shows of a location. */
-    private const LOGGED = ['name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres', 'is_active'];
+    private const DETAILS = ['name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres'];
+
+    private const RULES = ['late_after_minutes', 'earliest_clock_in_minutes', 'missed_clock_out_minutes', 'auto_approves_records', 'takes_kiosk_photos'];
+
+    /**
+     * After login: straight to the only location, or a choice of several.
+     */
+    public function choose(): Response|RedirectResponse
+    {
+        $locations = Location::query()
+            ->where('is_active', true)
+            ->withCount(['records as working_count' => fn (Builder $query) => $query->where('is_open', true)])
+            ->orderBy('name')
+            ->get();
+
+        if ($locations->isEmpty()) {
+            return to_route('locations.index');
+        }
+
+        if ($locations->count() === 1) {
+            return to_route('attendance.today', $locations->first());
+        }
+
+        return Inertia::render('business/choose-location', [
+            'choices' => $locations->toBase()->map(fn (Location $location) => [
+                ...$location->only(['id', 'name', 'address', 'working_count']),
+                'request_count' => StaffRequest::query()->at($location)->where('status', RequestStatus::Waiting)->count(),
+            ]),
+        ]);
+    }
 
     public function index(): Response
     {
@@ -32,7 +63,7 @@ class LocationsController extends Controller
             'locations' => Location::query()
                 ->orderByDesc('is_active')
                 ->orderBy('name')
-                ->get(['id', 'name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres', 'is_active'])
+                ->get(['id', 'name', 'address', 'is_active'])
                 ->toBase()
                 ->map(fn (Location $location) => [
                     ...$location->toArray(),
@@ -51,7 +82,6 @@ class LocationsController extends Controller
     public function history(Location $location): Response
     {
         return Inertia::render('business/location-history', [
-            'location' => $location->only(['id', 'name']),
             'limit' => self::HISTORY_LIMIT,
             'entries' => ChangeLog::query()
                 ->where('location_id', $location->id)
@@ -77,11 +107,27 @@ class LocationsController extends Controller
         return $this->backToList('Location added.');
     }
 
+    /**
+     * The location's own Settings page.
+     */
+    public function edit(Location $location): Response
+    {
+        return Inertia::render('business/location-settings', ['settings' => $location->only([...self::DETAILS, ...self::RULES])]);
+    }
+
     public function update(Request $request, Location $location): RedirectResponse
     {
-        $this->saveWithLog($location->fill($this->validateLocation($request)), 'location changed');
+        $rules = $request->validate([
+            'late_after_minutes' => ['required', 'integer', 'between:0,120'],
+            'earliest_clock_in_minutes' => ['required', 'integer', 'between:0,'.Location::LONGEST_EARLY_CLOCK_IN_MINUTES],
+            'missed_clock_out_minutes' => ['required', 'integer', 'between:1,1440'],
+            'auto_approves_records' => ['required', 'boolean'],
+            'takes_kiosk_photos' => ['required', 'boolean'],
+        ]);
+        $this->saveWithLog($location->fill([...$this->validateLocation($request), ...$rules]), 'location changed');
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Settings saved.']);
 
-        return $this->backToList('Location saved.');
+        return to_route('locations.edit', $location);
     }
 
     public function updateStatus(Request $request, Location $location, RotaService $rotaService): RedirectResponse
@@ -119,7 +165,7 @@ class LocationsController extends Controller
 
         DB::transaction(function () use ($location, $action, $old) {
             $location->save();
-            $new = $location->only($old === null ? self::LOGGED : array_keys($old));
+            $new = $location->only($old === null ? self::DETAILS : array_keys($old));
             ChangeLog::record($location, $action, $old, $new, locationId: $location->id);
         });
     }

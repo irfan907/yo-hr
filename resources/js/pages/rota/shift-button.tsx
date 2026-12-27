@@ -6,12 +6,10 @@ import type { Person, Shift } from '@/pages/rota/index';
 
 export function ShiftButton({
     shift,
-    location,
     style,
     onClick,
 }: {
     shift: Shift;
-    location?: string;
     style?: CSSProperties;
     onClick: () => void;
 }) {
@@ -34,9 +32,6 @@ export function ShiftButton({
                     </span>
                 )}
             </span>
-            {location && (
-                <span className="block text-muted-foreground">{location}</span>
-            )}
             {shift.is_draft && (
                 <span className="block text-muted-foreground italic">
                     Draft
@@ -73,7 +68,7 @@ export function OffOrAdd({
     }
 
     return (
-        person.is_active && (
+        person.can_work_here && (
             <button
                 type="button"
                 className="flex min-h-6 w-full flex-1 items-center justify-center rounded-md text-muted-foreground/40 hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground"

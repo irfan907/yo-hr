@@ -9,6 +9,7 @@ use App\Models\Staff;
 use App\Modules\Staff\StaffService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -54,15 +55,19 @@ expect()->extend('toBeOne', function () {
 |
 */
 
+/** The first location made is the one route() uses unless another is given. */
 function makeLocation(string $name = 'High Street'): Location
 {
-    return Location::query()->create([
+    $location = Location::query()->create([
         'name' => $name,
         'address' => '1 High Street, London',
         'latitude' => 51.5074,
         'longitude' => -0.1278,
         'clock_in_distance_metres' => 100,
     ]);
+    URL::defaults(['location' => $location->id, ...URL::getDefaultParameters()]);
+
+    return $location;
 }
 
 /**

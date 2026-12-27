@@ -34,7 +34,6 @@ export default function DayTimeline({
     day,
     staff,
     shifts,
-    locationNames,
     heading,
     onOpen,
     onAdd,
@@ -43,8 +42,6 @@ export default function DayTimeline({
     day: string;
     staff: Person[];
     shifts: Shift[];
-    /** Empty when only one location is shown. */
-    locationNames: Map<number, string>;
     heading: (person: Person) => ReactNode;
     onOpen: (shift: Shift) => void;
     onAdd: (person: Person) => void;
@@ -144,9 +141,6 @@ export default function DayTimeline({
                                                 <ShiftButton
                                                     key={shift.id}
                                                     shift={shift}
-                                                    location={locationNames.get(
-                                                        shift.location_id,
-                                                    )}
                                                     style={{
                                                         marginLeft: across(
                                                             start -

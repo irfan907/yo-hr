@@ -19,26 +19,21 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select';
+import { useCurrentLocation } from '@/hooks/use-current-location';
 import { formatMinutes, formatMonth, formatShortDay } from '@/lib/format';
 import DayTimeline from '@/pages/rota/day-timeline';
 import DaysTable from '@/pages/rota/days-table';
 import ShiftDialog from '@/pages/rota/shift-dialog';
 import type { ShiftDraft } from '@/pages/rota/shift-dialog';
 import { index } from '@/routes/rota';
+import type { CurrentLocation } from '@/types';
 
-export type Location = {
-    id: number;
-    name: string;
-    is_active: boolean;
-    is_published: boolean;
-    draft_count: number;
-};
+type Publishing = { is_published: boolean; draft_count: number };
 
 export type Person = {
     id: number;
     name: string;
-    is_active: boolean;
-    location_ids: number[];
+    can_work_here: boolean;
     contracted_minutes: number | null;
     planned_minutes: number;
     off_days: string[];
@@ -47,7 +42,6 @@ export type Person = {
 export type Shift = {
     id: number;
     staff_id: number;
-    location_id: number;
     day: string;
     start: string;
     end: string;
@@ -78,10 +72,10 @@ type Props = {
         contracted_minutes: number | null;
     }[];
     today: string;
-    locationId: number | null;
     /** The person shown in the person view. */
     staffId: number | null;
-    locations: Location[];
+    /** For the whole week shown. */
+    publishing: Publishing;
     staff: Person[];
     shifts: Shift[];
 };
@@ -100,7 +94,7 @@ function describeHours(planned: number, contracted: number | null): string {
         : `${formatMinutes(planned)} of ${formatMinutes(contracted)}`;
 }
 
-function publishStatus({ is_published, draft_count }: Location): string {
+function publishStatus({ is_published, draft_count }: Publishing): string {
     if (!is_published) {
         return 'Not published';
     }
@@ -115,16 +109,16 @@ export default function Rota({
     period,
     weeks,
     today,
-    locationId,
     staffId,
-    locations,
+    publishing,
     staff,
     shifts,
 }: Props) {
+    const location = useCurrentLocation();
     const [draft, setDraft] = useState<ShiftDraft | null>(null);
     const [copyResult, setCopyResult] = useState<CopyResult | null>(null);
     const [isCopying, setIsCopying] = useState(false);
-    const [publishingId, setPublishingId] = useState<number | null>(null);
+    const [isPublishing, setIsPublishing] = useState(false);
 
     const days = weeks[0].days;
     const person = staff.find(({ id }) => id === staffId);
@@ -134,34 +128,24 @@ export default function Rota({
             : view === 'day'
               ? period.date === today
               : period.date.slice(0, 7) === today.slice(0, 7);
-    // With one location chosen, naming it on every shift adds nothing.
-    const locationNames = new Map(
-        locationId && view !== 'person'
-            ? []
-            : locations.map(({ id, name }) => [id, name]),
-    );
-
     const urlFor = (
         changes: Partial<{
             view: View;
             date: string;
-            location: number | null;
             staff: number;
         }>,
     ) => {
         const next = {
             view,
             date: period.date,
-            location: locationId,
             staff: staffId,
             ...changes,
         };
 
-        return index({
+        return index(location.id, {
             query: {
                 view: next.view === 'week' ? undefined : next.view,
                 date: next.date,
-                location: next.location ?? undefined,
                 staff: next.staff ?? undefined,
             },
         }).url;
@@ -169,25 +153,15 @@ export default function Rota({
     const go = (changes: Parameters<typeof urlFor>[0]) =>
         router.get(urlFor(changes), {}, { preserveScroll: true });
 
-    const newShift = (day: string, person?: Person): ShiftDraft => {
-        const choices = person?.location_ids ?? [];
-
-        return {
-            day,
-            staff_id: person?.id,
-            location_id:
-                locationId && choices.includes(locationId)
-                    ? locationId
-                    : choices.length === 1
-                      ? choices[0]
-                      : undefined,
-        };
-    };
+    const newShift = (day: string, person?: Person): ShiftDraft => ({
+        day,
+        staff_id: person?.id,
+    });
 
     const copyLastWeek = () => {
         router.post(
-            RotaController.copyLastWeek().url,
-            { week: period.week_starts_on, location_id: locationId },
+            RotaController.copyLastWeek(location.id).url,
+            { week: period.week_starts_on },
             {
                 preserveScroll: true,
                 onStart: () => setIsCopying(true),
@@ -199,21 +173,21 @@ export default function Rota({
         );
     };
 
-    const publish = (location: Location) => {
+    const publish = () => {
         router.post(
-            RotaController.publish().url,
-            { week: period.week_starts_on, location_id: location.id },
+            RotaController.publish(location.id).url,
+            { week: period.week_starts_on },
             {
                 preserveScroll: true,
-                onStart: () => setPublishingId(location.id),
-                onFinish: () => setPublishingId(null),
+                onStart: () => setIsPublishing(true),
+                onFinish: () => setIsPublishing(false),
             },
         );
     };
 
     const removeOff = (person: Person, day: string) => {
         router.put(
-            RotaController.updateOff().url,
+            RotaController.updateOff(location.id).url,
             { staff_id: person.id, day, is_off: false },
             { preserveScroll: true },
         );
@@ -252,11 +226,11 @@ export default function Rota({
             </Link>
             <span className="block text-xs font-normal text-muted-foreground">
                 {hours}
-                {!each.is_active && ', inactive'}
+                {!each.can_work_here && ', no longer works here'}
             </span>
         </>
     );
-    const tableProps = { shifts, today, locationNames, onOpen: setDraft };
+    const tableProps = { shifts, today, onOpen: setDraft };
 
     return (
         <>
@@ -266,7 +240,7 @@ export default function Rota({
                 <div className="flex flex-wrap items-start justify-between gap-x-4 max-sm:mb-4">
                     <Heading
                         title="Rota"
-                        description="Plan who works, where and when"
+                        description="Plan who works and when"
                     />
                     {shifts.length > 0 && actions}
                 </div>
@@ -338,7 +312,7 @@ export default function Rota({
                                 }
                             />
                         )}
-                        {view === 'person' ? (
+                        {view === 'person' && (
                             <Select
                                 value={String(staffId ?? '')}
                                 onValueChange={(value) =>
@@ -356,75 +330,25 @@ export default function Rota({
                                     ))}
                                 </SelectContent>
                             </Select>
-                        ) : (
-                            <Select
-                                value={String(locationId ?? 'all')}
-                                onValueChange={(value) =>
-                                    go({
-                                        location:
-                                            value === 'all'
-                                                ? null
-                                                : Number(value),
-                                    })
-                                }
-                            >
-                                <SelectTrigger aria-label="Location">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="all">
-                                        All locations
-                                    </SelectItem>
-                                    {locations.map(({ id, name }) => (
-                                        <SelectItem key={id} value={String(id)}>
-                                            {name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
                         )}
                     </div>
                 </div>
 
-                {view === 'week' && (
-                    <ul
-                        aria-label="Publishing"
-                        className="mb-4 grid gap-4 text-sm sm:grid-cols-2 xl:grid-cols-4"
-                    >
-                        {locations
-                            .filter(
-                                ({ id, is_active }) =>
-                                    is_active &&
-                                    (!locationId || id === locationId),
-                            )
-                            .map((location) => (
-                                <li
-                                    key={location.id}
-                                    className="flex min-h-16 items-center justify-between gap-4 rounded-xl border bg-card px-4 py-3"
-                                >
-                                    <span className="min-w-0">
-                                        <span className="block font-medium">
-                                            {location.name}
-                                        </span>
-                                        <span className="block text-muted-foreground">
-                                            {publishStatus(location)}
-                                        </span>
-                                    </span>
-                                    {(!location.is_published ||
-                                        location.draft_count > 0) && (
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            disabled={publishingId !== null}
-                                            aria-label={`Publish ${location.name}`}
-                                            onClick={() => publish(location)}
-                                        >
-                                            Publish
-                                        </Button>
-                                    )}
-                                </li>
-                            ))}
-                    </ul>
+                {view === 'week' && location.is_active && (
+                    <div className="mb-4 flex min-h-16 items-center justify-between gap-4 rounded-xl border bg-card px-4 py-3 text-sm">
+                        <p>{publishStatus(publishing)}</p>
+                        {(!publishing.is_published ||
+                            publishing.draft_count > 0) && (
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={isPublishing}
+                                onClick={publish}
+                            >
+                                Publish
+                            </Button>
+                        )}
+                    </div>
                 )}
 
                 {shifts.length === 0 && (
@@ -474,7 +398,6 @@ export default function Rota({
                         day={period.date}
                         staff={staff}
                         shifts={shifts}
-                        locationNames={locationNames}
                         heading={(each) =>
                             personLink(
                                 each,
@@ -543,7 +466,6 @@ export default function Rota({
                     key={draft.id ?? `${draft.staff_id}-${draft.day}`}
                     draft={draft}
                     staff={staff}
-                    locations={locations}
                     onClose={() => setDraft(null)}
                 />
             )}
@@ -580,6 +502,6 @@ export default function Rota({
     );
 }
 
-Rota.layout = {
-    breadcrumbs: [{ title: 'Rota', href: index() }],
-};
+Rota.layout = ({ location }: { location: CurrentLocation }) => ({
+    breadcrumbs: [{ title: 'Rota', href: index(location.id) }],
+});

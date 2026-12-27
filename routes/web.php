@@ -22,11 +22,10 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::get('settings/business', [BusinessSettingsController::class, 'edit'])->name('business-settings.edit');
     Route::put('settings/business', [BusinessSettingsController::class, 'update'])->name('business-settings.update');
 
+    Route::get('/', [LocationsController::class, 'choose'])->name('home');
     Route::get('locations', [LocationsController::class, 'index'])->name('locations.index');
     Route::post('locations', [LocationsController::class, 'store'])->name('locations.store');
-    Route::put('locations/{location}', [LocationsController::class, 'update'])->name('locations.update');
     Route::patch('locations/{location}/status', [LocationsController::class, 'updateStatus'])->name('locations.status');
-    Route::get('locations/{location}/history', [LocationsController::class, 'history'])->name('locations.history');
 
     // Only on test copies. In production these answer "not found".
     Route::get('test-tools', [TestToolsController::class, 'edit'])->name('test-tools.edit');
@@ -54,17 +53,6 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::patch('pay-types/{payType}/status', [PayTypesController::class, 'updateStatus'])->name('pay-types.status');
 });
 
-// Rota
-Route::middleware('auth')->prefix('admin')->group(function () {
-    Route::get('rota', [RotaController::class, 'index'])->name('rota.index');
-    Route::post('rota/copy', [RotaController::class, 'copyLastWeek'])->name('rota.copy');
-    Route::post('rota/publish', [RotaController::class, 'publish'])->name('rota.publish');
-    Route::put('rota/off', [RotaController::class, 'updateOff'])->name('rota.off');
-    Route::post('shifts', [RotaController::class, 'store'])->name('shifts.store');
-    Route::put('shifts/{shift}', [RotaController::class, 'update'])->name('shifts.update');
-    Route::delete('shifts/{shift}', [RotaController::class, 'destroy'])->name('shifts.destroy');
-});
-
 // Pay
 Route::middleware('auth')->prefix('admin')->group(function () {
     Route::get('attendance/pay', [PayController::class, 'index'])->name('pay.index');
@@ -74,9 +62,21 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::put('attendance/pay/{staff}/part-month', [PayController::class, 'updatePartMonth'])->name('pay.part-month');
 });
 
-// Attendance
-Route::middleware('auth')->prefix('admin')->group(function () {
-    Route::get('/', [AttendanceController::class, 'today'])->name('home');
+// Everything one location manages. A shift, record or photo of another location is "not found".
+Route::middleware('auth')->prefix('admin/locations/{location}')->scopeBindings()->group(function () {
+    Route::get('settings', [LocationsController::class, 'edit'])->name('locations.edit');
+    Route::put('settings', [LocationsController::class, 'update'])->name('locations.update');
+    Route::get('history', [LocationsController::class, 'history'])->name('locations.history');
+
+    Route::get('rota', [RotaController::class, 'index'])->name('rota.index');
+    Route::post('rota/copy', [RotaController::class, 'copyLastWeek'])->name('rota.copy');
+    Route::post('rota/publish', [RotaController::class, 'publish'])->name('rota.publish');
+    Route::put('rota/off', [RotaController::class, 'updateOff'])->name('rota.off');
+    Route::post('shifts', [RotaController::class, 'store'])->name('shifts.store');
+    Route::put('shifts/{shift}', [RotaController::class, 'update'])->name('shifts.update');
+    Route::delete('shifts/{shift}', [RotaController::class, 'destroy'])->name('shifts.destroy');
+
+    Route::get('today', [AttendanceController::class, 'today'])->name('attendance.today');
     Route::get('attendance', [AttendanceController::class, 'index'])->name('attendance.index');
     Route::put('attendance/approve', [RecordsController::class, 'approveMany'])->name('records.approve-many');
     Route::put('attendance/early-starts', [RecordsController::class, 'answerEarlyStarts'])->name('records.early-starts');
@@ -87,7 +87,10 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::put('attendance/{record}', [RecordsController::class, 'update'])->name('records.update');
     Route::put('attendance/{record}/approve', [RecordsController::class, 'approve'])->name('records.approve');
     Route::put('attendance/{record}/reopen', [RecordsController::class, 'reopen'])->name('records.reopen');
-    Route::put('requests/{staffRequest}', [RequestsController::class, 'update'])->name('requests.update');
+    Route::put('attendance/{record}/location', [RecordsController::class, 'move'])->name('records.move');
+
+    // Some requests could be about several locations, so RequestsController checks this one itself.
+    Route::put('requests/{staffRequest}', [RequestsController::class, 'update'])->withoutScopedBindings()->name('requests.update');
 });
 
 // Public pages that staff open from an email

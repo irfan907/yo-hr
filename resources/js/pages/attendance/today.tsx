@@ -1,24 +1,19 @@
-import { Head, Link, router, usePoll } from '@inertiajs/react';
+import { Head, Link, usePoll } from '@inertiajs/react';
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import Heading from '@/components/heading';
 import { Button } from '@/components/ui/button';
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
+import { useCurrentLocation } from '@/hooks/use-current-location';
 import { formatShortDay, formatTime, formatTimes } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { AttendanceRow } from '@/pages/attendance/index';
 import RequestDialog from '@/pages/attendance/request-dialog';
 import type { OpenRequest } from '@/pages/attendance/request-dialog';
-import { home } from '@/routes';
+import { today } from '@/routes/attendance';
 import { show as showRecord } from '@/routes/records';
 import { index as rota } from '@/routes/rota';
+import type { CurrentLocation } from '@/types';
 
 const groupTitles = {
     working: 'Working',
@@ -33,8 +28,6 @@ type Group = keyof typeof groupTitles;
 type Props = {
     now: string;
     day: string;
-    locationId: number | null;
-    locations: { id: number; name: string }[];
     groups: Record<Group, AttendanceRow[]>;
     requests: OpenRequest[];
     toCheck: AttendanceRow[];
@@ -115,15 +108,8 @@ function TaskText({
     );
 }
 
-export default function Today({
-    now,
-    day,
-    locationId,
-    locations,
-    groups,
-    requests,
-    toCheck,
-}: Props) {
+export default function Today({ now, day, groups, requests, toCheck }: Props) {
+    const location = useCurrentLocation();
     const [answering, setAnswering] = useState<OpenRequest | null>(null);
     usePoll(30_000);
 
@@ -135,43 +121,16 @@ export default function Today({
             <Head title="Today" />
 
             <div className="px-4 py-6">
-                <div className="flex flex-wrap items-start justify-between gap-x-4">
-                    <Heading
-                        title="Today"
-                        description={`${formatShortDay(day)}, ${formatTime(now)}`}
-                    />
-                    <Select
-                        value={String(locationId ?? 'all')}
-                        onValueChange={(value) =>
-                            router.get(
-                                home({
-                                    query: {
-                                        location:
-                                            value === 'all' ? undefined : value,
-                                    },
-                                }).url,
-                            )
-                        }
-                    >
-                        <SelectTrigger aria-label="Location">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="all">All locations</SelectItem>
-                            {locations.map(({ id, name }) => (
-                                <SelectItem key={id} value={String(id)}>
-                                    {name}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
+                <Heading
+                    title="Today"
+                    description={`${formatShortDay(day)}, ${formatTime(now)}`}
+                />
 
                 {!hasShifts ? (
                     <div className="flex flex-col items-center gap-4 rounded-xl border border-dashed p-8 text-center">
                         <p className="font-medium">No shifts today</p>
                         <Button variant="outline" asChild>
-                            <Link href={rota()}>Open the rota</Link>
+                            <Link href={rota(location.id)}>Open the rota</Link>
                         </Button>
                     </div>
                 ) : (
@@ -213,11 +172,6 @@ export default function Today({
                                                 <span className="block text-muted-foreground">
                                                     {describe(group, row)}
                                                 </span>
-                                                {!locationId && (
-                                                    <span className="block text-muted-foreground">
-                                                        {row.location}
-                                                    </span>
-                                                )}
                                             </li>
                                         ))}
                                     </ul>
@@ -266,19 +220,20 @@ export default function Today({
                                 {toCheck.map((row) => (
                                     <li key={row.id}>
                                         <Link
-                                            href={showRecord(row.id ?? 0)}
+                                            href={showRecord({
+                                                location: location.id,
+                                                record: row.id ?? 0,
+                                            })}
                                             className={taskRow}
                                         >
                                             <TaskText
                                                 staff={row.staff}
                                                 day={row.day}
                                             >
-                                                {[
-                                                    ...row.flags.map(
-                                                        ({ label }) => label,
-                                                    ),
-                                                    row.location,
-                                                ].join(' · ')}
+                                                {row.flags
+                                                    .map(({ label }) => label)
+                                                    .join(' · ') ||
+                                                    row.status?.label}
                                             </TaskText>
                                         </Link>
                                     </li>
@@ -300,6 +255,6 @@ export default function Today({
     );
 }
 
-Today.layout = {
-    breadcrumbs: [{ title: 'Today', href: home() }],
-};
+Today.layout = ({ location }: { location: CurrentLocation }) => ({
+    breadcrumbs: [{ title: 'Today', href: today(location.id) }],
+});

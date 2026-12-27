@@ -3,7 +3,6 @@
 use App\Enums\ClockMethod;
 use App\Models\AttendancePhoto;
 use App\Models\AttendanceRecord;
-use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
 use App\Models\Kiosk;
 use App\Models\Location;
@@ -284,7 +283,7 @@ test('with photos turned off, none is needed and none is kept', function () {
     $pin = givePin($sam);
     kiosk($pin)->assertJsonPath('needs_photo', true);
 
-    BusinessSetting::current()->fill(['takes_kiosk_photos' => false])->save();
+    $sam->locations->first()->update(['takes_kiosk_photos' => false]);
     kiosk($pin)->assertJsonPath('needs_photo', false);
     kiosk($pin, 'clock_in', ['photo' => null])->assertOk()->assertJsonPath('situation', 'working');
     // An older app still sends one.
@@ -293,4 +292,33 @@ test('with photos turned off, none is needed and none is kept', function () {
     expect(AttendancePhoto::count())->toBe(0)
         ->and(Storage::disk('local')->allFiles())->toBe([])
         ->and(AttendanceRecord::sole()->clocked_in_with)->toBe(ClockMethod::Kiosk);
+});
+
+test('each location decides whether its kiosk takes photos', function () {
+    $noPhotos = makeLocation();
+    $noPhotos->update(['takes_kiosk_photos' => false]);
+    $photos = makeLocation('Station Road');
+    $sam = makeStaff(location: $noPhotos);
+    $sam->locations()->attach($photos);
+    $pin = givePin($sam);
+
+    kiosk($pin, at: $noPhotos)->assertJsonPath('needs_photo', false);
+    kiosk($pin, at: $photos)->assertJsonPath('needs_photo', true);
+    kiosk($pin, 'clock_in', ['without_shift' => '1', 'photo' => null], $noPhotos)->assertOk();
+    kiosk($pin, 'clock_out', ['photo' => null], $photos)->assertJsonValidationErrors('photo');
+
+    // The app asks before a location is chosen, so one with photos is enough.
+    $account = Staff::query()->where('name', 'Morgan Miles High Street')->sole();
+    $this->actingAs($account, 'staff')->getJson('/api/kiosk')->assertJsonPath('needs_photo', false);
+    $account->locations()->attach($photos);
+    $this->actingAs($account->fresh(), 'staff')->getJson('/api/kiosk')->assertJsonPath('needs_photo', true);
+});
+
+test('a photo of another location is not found', function () {
+    kiosk(givePin(makeStaff()), 'clock_in', ['without_shift' => '1'])->assertOk();
+    $photo = AttendancePhoto::sole();
+    $this->actingAs(User::factory()->create(), 'web');
+
+    $this->get(route('attendance-photos.show', $photo))->assertOk();
+    $this->get(route('attendance-photos.show', [makeLocation('Station Road'), $photo]))->assertNotFound();
 });

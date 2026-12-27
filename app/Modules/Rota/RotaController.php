@@ -22,21 +22,19 @@ class RotaController extends Controller
     public function __construct(private RotaService $rotaService) {}
 
     /**
-     * A week of everyone, a day of everyone, or a month of one person.
+     * One location's week or day of everyone, or month of one person.
      */
-    public function index(Request $request): Response
+    public function index(Request $request, Location $location): Response
     {
         $filters = $request->validate([
             'view' => ['nullable', Rule::in(['week', 'day', 'person'])],
             'date' => ['nullable', 'date_format:Y-m-d'],
-            'location' => ['nullable', 'integer'],
             'staff' => ['nullable', 'integer'],
         ]);
         $view = $filters['view'] ?? 'week';
         $date = CarbonImmutable::parse($filters['date'] ?? today());
         $monday = $date->startOfWeek(CarbonImmutable::MONDAY);
-        $locationId = isset($filters['location']) ? (int) $filters['location'] : null;
-        $person = $view === 'person' ? $this->findPerson($filters['staff'] ?? null) : null;
+        $person = $view === 'person' ? $this->findPerson($location, $filters['staff'] ?? null) : null;
 
         [$from, $to, $previous, $next] = match ($view) {
             'day' => [$date, $date, $date->subDay(), $date->addDay()],
@@ -50,7 +48,7 @@ class RotaController extends Controller
             default => [$monday, $monday->addDays(6), $monday->subWeek(), $monday->addWeek()],
         };
 
-        $shifts = Shift::query()
+        $shifts = $location->shifts()
             // The day before too, for a night shift that is still running on the day shown.
             ->whereDate('day', '>=', $view === 'day' ? $from->subDay() : $from)
             ->whereDate('day', '<=', $to)
@@ -59,10 +57,8 @@ class RotaController extends Controller
             ->with(['staff.payHistory.payType.paidBreakRules', 'attendanceRecord'])
             ->orderBy('starts_at')
             ->get();
-        // One person's month shows everywhere they work.
-        $shiftsShown = $locationId && ! $person ? $shifts->where('location_id', $locationId) : $shifts;
-        $staff = $this->staffToShow($shiftsShown->pluck('staff_id')->push($person?->id)->all(), $person ? null : $locationId);
-        $offDays = OffDay::query()->whereDate('day', '>=', $from)->whereDate('day', '<=', $to)->get()->groupBy('staff_id');
+        $staff = $this->staffToShow($location, $shifts->pluck('staff_id')->push($person?->id)->all());
+        $offDays = OffDay::query()->where('location_id', $location->id)->whereDate('day', '>=', $from)->whereDate('day', '<=', $to)->get()->groupBy('staff_id');
 
         return Inertia::render('rota/index', [
             'view' => $view,
@@ -74,21 +70,21 @@ class RotaController extends Controller
             ],
             'weeks' => $this->describeWeeks($view === 'day' ? $monday : $from, $to, $person, $shifts),
             'today' => today()->toDateString(),
-            'locationId' => $locationId,
             'staffId' => $person?->id,
-            'locations' => $this->describeLocations($monday, $shifts->pluck('location_id')->all()),
+            'publishing' => [
+                'is_published' => RotaWeek::query()->where('location_id', $location->id)->whereDate('starts_on', $monday)->exists(),
+                'draft_count' => $location->shifts()->inWeek($monday)->whereNull('published_at')->count(),
+            ],
             'staff' => $staff->map(fn (Staff $person) => [
                 'id' => $person->id,
                 'name' => $person->name,
-                'is_active' => $person->is_active,
-                'location_ids' => $person->locations->where('is_active', true)->pluck('id')->values(),
+                'can_work_here' => $person->is_active && $person->locations->contains($location),
                 'contracted_minutes' => $person->payRateOn($monday)?->contracted_weekly_minutes,
-                // Across every location, even when one is chosen.
                 'planned_minutes' => $shifts->where('staff_id', $person->id)->where('day', '>=', $from)->sum($this->rotaService->plannedMinutes(...)),
                 'off_days' => $offDays->get($person->id)?->map(fn (OffDay $offDay) => $offDay->day->toDateString())->values() ?? [],
             ]),
-            'shifts' => $shiftsShown->values()->map(fn (Shift $shift) => [
-                ...$shift->only(['id', 'staff_id', 'location_id', 'planned_break_minutes', 'note']),
+            'shifts' => $shifts->map(fn (Shift $shift) => [
+                ...$shift->only(['id', 'staff_id', 'planned_break_minutes', 'note']),
                 'day' => $shift->day->toDateString(),
                 'start' => $shift->starts_at->format('H:i'),
                 'end' => $shift->ends_at->format('H:i'),
@@ -99,85 +95,79 @@ class RotaController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, Location $location): RedirectResponse
     {
-        $this->rotaService->saveShift($this->validateShift($request), $request->boolean('allow_overlap'));
+        $this->rotaService->saveShift($this->validateShift($request, $location), $request->boolean('allow_overlap'));
 
         return $this->backToRota('Shift added.');
     }
 
-    public function update(Request $request, Shift $shift): RedirectResponse
+    public function update(Request $request, Location $location, Shift $shift): RedirectResponse
     {
-        $this->rotaService->saveShift($this->validateShift($request), $request->boolean('allow_overlap'), $shift);
+        $this->rotaService->saveShift($this->validateShift($request, $location), $request->boolean('allow_overlap'), $shift);
 
         return $this->backToRota('Shift saved.');
     }
 
-    public function destroy(Shift $shift): RedirectResponse
+    public function destroy(Location $location, Shift $shift): RedirectResponse
     {
         $this->rotaService->removeShift($shift);
 
         return $this->backToRota('Shift removed.');
     }
 
-    public function updateOff(Request $request): RedirectResponse
+    public function updateOff(Request $request, Location $location): RedirectResponse
     {
         $validated = $request->validate([
-            'staff_id' => ['required', 'integer', Rule::exists(Staff::class, 'id')],
+            'staff_id' => ['required', 'integer'],
             'day' => ['required', 'date_format:Y-m-d'],
             'is_off' => ['required', 'boolean'],
         ]);
-        $staff = Staff::query()->whereKey($validated['staff_id'])->firstOrFail();
+        $staff = Staff::query()->knownAt($location)->whereKey($validated['staff_id'])->firstOrFail();
 
-        $this->rotaService->setOff($staff, CarbonImmutable::parse($validated['day']), $request->boolean('is_off'));
+        $this->rotaService->setOff($staff, $location, CarbonImmutable::parse($validated['day']), $request->boolean('is_off'));
 
         return $this->backToRota($request->boolean('is_off') ? 'Marked Off.' : 'No longer marked Off.');
     }
 
-    public function copyLastWeek(Request $request): RedirectResponse
+    public function copyLastWeek(Request $request, Location $location): RedirectResponse
     {
-        $validated = $request->validate([
-            'week' => ['required', 'date_format:Y-m-d'],
-            'location_id' => ['nullable', 'integer', Rule::exists(Location::class, 'id')],
-        ]);
-        $monday = CarbonImmutable::parse($validated['week'])->startOfWeek(CarbonImmutable::MONDAY);
-
-        Inertia::flash('copyResult', $this->rotaService->copyLastWeek($monday, $validated['location_id'] ?? null));
+        Inertia::flash('copyResult', $this->rotaService->copyLastWeek($this->validateWeek($request), $location));
 
         return back();
     }
 
-    public function publish(Request $request): RedirectResponse
+    public function publish(Request $request, Location $location): RedirectResponse
     {
-        $validated = $request->validate([
-            'week' => ['required', 'date_format:Y-m-d'],
-            'location_id' => ['required', 'integer', Rule::exists(Location::class, 'id')],
-        ]);
-        $location = Location::query()->whereKey($validated['location_id'])->firstOrFail();
+        $this->rotaService->publish($location, $this->validateWeek($request));
 
-        $this->rotaService->publish($location, CarbonImmutable::parse($validated['week'])->startOfWeek(CarbonImmutable::MONDAY));
+        return $this->backToRota('Rota published.');
+    }
 
-        return $this->backToRota("{$location->name} published.");
+    private function validateWeek(Request $request): CarbonImmutable
+    {
+        return CarbonImmutable::parse($request->validate(['week' => ['required', 'date_format:Y-m-d']])['week'])->startOfWeek(CarbonImmutable::MONDAY);
     }
 
     /**
      * The person chosen, or the first active one.
      */
-    private function findPerson(int|string|null $staffId): ?Staff
+    private function findPerson(Location $location, int|string|null $staffId): ?Staff
     {
         return Staff::query()
+            ->knownAt($location)
             ->when($staffId, fn (Builder $query) => $query->whereKey($staffId), fn (Builder $query) => $query->where('is_active', true)->orderBy('name'))
             ->with('payHistory.payType.payRates')
             ->first();
     }
 
     /**
-     * Active staff, at one location if it is chosen, and anyone else who must be shown.
+     * Active staff at the location, and anyone else who must be shown.
      *
      * @param  array<int, int|null>  $includedIds
      * @return Collection<int, Staff>
      */
-    private function staffToShow(array $includedIds, ?int $locationId): Collection
+    private function staffToShow(Location $location, array $includedIds): Collection
     {
         return Staff::query()
             ->with(['locations', 'payHistory.payType.payRates'])
@@ -185,7 +175,7 @@ class RotaController extends Controller
                 ->whereIn('id', array_filter($includedIds))
                 ->orWhere(fn (Builder $query) => $query
                     ->where('is_active', true)
-                    ->when($locationId, fn (Builder $query) => $query->whereRelation('locations', 'locations.id', $locationId))))
+                    ->whereRelation('locations', 'locations.id', $location->id)))
             ->orderBy('name')
             ->get();
     }
@@ -216,47 +206,22 @@ class RotaController extends Controller
     }
 
     /**
-     * Whether each location's week is published, and how many drafts it has.
-     *
-     * @param  array<int, int>  $includedIds  shown even if inactive, because shifts are there
-     * @return \Illuminate\Support\Collection<int, covariant array<string, mixed>>
-     */
-    private function describeLocations(CarbonImmutable $monday, array $includedIds): \Illuminate\Support\Collection
-    {
-        $publishedIds = RotaWeek::query()->whereDate('starts_on', $monday)->pluck('location_id');
-        $draftLocationIds = Shift::query()->inWeek($monday)->whereNull('published_at')->pluck('location_id');
-
-        return Location::query()
-            ->where('is_active', true)
-            ->orWhereIn('id', $includedIds)
-            ->orderBy('name')
-            ->get(['id', 'name', 'is_active'])
-            ->toBase()
-            ->map(fn (Location $location) => [
-                ...$location->only(['id', 'name', 'is_active']),
-                'is_published' => $publishedIds->contains($location->id),
-                'draft_count' => $draftLocationIds->filter(fn (int $id) => $id === $location->id)->count(),
-            ]);
-    }
-
-    /**
      * @return array{staff_id: int, location_id: int, day: string, start: string, end: string, planned_break_minutes: int, note: string|null}
      */
-    private function validateShift(Request $request): array
+    private function validateShift(Request $request, Location $location): array
     {
         $validated = $request->validate([
             'staff_id' => ['required', 'integer', Rule::exists(Staff::class, 'id')],
-            'location_id' => ['required', 'integer', Rule::exists(Location::class, 'id')],
             'day' => ['required', 'date_format:Y-m-d'],
             'start' => ['required', 'date_format:H:i'],
             'end' => ['required', 'date_format:H:i'],
             'planned_break_minutes' => ['required', 'integer', 'between:0,480'],
             'note' => ['nullable', 'string', 'max:500'],
-        ], attributes: ['staff_id' => 'person', 'location_id' => 'location']);
+        ], attributes: ['staff_id' => 'person']);
 
         return [
             'staff_id' => (int) $validated['staff_id'],
-            'location_id' => (int) $validated['location_id'],
+            'location_id' => $location->id,
             'day' => $validated['day'],
             'start' => $validated['start'],
             'end' => $validated['end'],

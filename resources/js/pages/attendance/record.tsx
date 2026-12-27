@@ -6,8 +6,24 @@ import InputError from '@/components/input-error';
 import SectionCard from '@/components/section-card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select';
+import { useCurrentLocation } from '@/hooks/use-current-location';
 import {
     formatMinutes,
     formatShortDay,
@@ -21,6 +37,7 @@ import TimeFields from '@/pages/attendance/time-fields';
 import type { TimesInput } from '@/pages/attendance/time-fields';
 import { index } from '@/routes/attendance';
 import { show as showPhoto } from '@/routes/attendance-photos';
+import type { CurrentLocation } from '@/types';
 
 type RecordDetails = AttendanceRow & {
     id: number;
@@ -40,6 +57,8 @@ type HistoryEntry = {
     changes: { label: string; old: string | null; new: string | null }[];
 };
 
+type OtherLocation = { id: number; name: string };
+
 type Props = {
     record: RecordDetails;
     requests: OpenRequest[];
@@ -48,6 +67,8 @@ type Props = {
     approvalProblem: string | null;
     /** From a kiosk, until payroll is finalised. */
     photos: { id: number; label: string; time: string }[];
+    /** Where else this person works. */
+    otherLocations: OtherLocation[];
 };
 
 function Correction({
@@ -57,6 +78,7 @@ function Correction({
     record: RecordDetails;
     onClose: () => void;
 }) {
+    const location = useCurrentLocation();
     const form = useForm<TimesInput>({
         clocked_in: record.clocked_in_input,
         clocked_out: record.clocked_out_input ?? '',
@@ -69,10 +91,16 @@ function Correction({
             className="space-y-6 rounded-xl border bg-card p-5"
             onSubmit={(event) => {
                 event.preventDefault();
-                form.submit(RecordsController.update(record.id), {
-                    preserveScroll: true,
-                    onSuccess: onClose,
-                });
+                form.submit(
+                    RecordsController.update({
+                        location: location.id,
+                        record: record.id,
+                    }),
+                    {
+                        preserveScroll: true,
+                        onSuccess: onClose,
+                    },
+                );
             }}
         >
             <h2 className="font-medium">Correct this record</h2>
@@ -101,6 +129,7 @@ function Reopening({
     record: RecordDetails;
     onClose: () => void;
 }) {
+    const location = useCurrentLocation();
     const form = useForm({ reason: '' });
 
     return (
@@ -108,10 +137,16 @@ function Reopening({
             className="space-y-4 rounded-xl border bg-card p-5"
             onSubmit={(event) => {
                 event.preventDefault();
-                form.submit(RecordsController.reopen(record.id), {
-                    preserveScroll: true,
-                    onSuccess: onClose,
-                });
+                form.submit(
+                    RecordsController.reopen({
+                        location: location.id,
+                        record: record.id,
+                    }),
+                    {
+                        preserveScroll: true,
+                        onSuccess: onClose,
+                    },
+                );
             }}
         >
             <div className="grid gap-2">
@@ -138,13 +173,114 @@ function Reopening({
     );
 }
 
+/** For a record that was made at the wrong location. */
+function Moving({
+    record,
+    otherLocations,
+    onClose,
+}: {
+    record: RecordDetails;
+    otherLocations: OtherLocation[];
+    onClose: () => void;
+}) {
+    const location = useCurrentLocation();
+    const form = useForm({
+        location_id:
+            otherLocations.length === 1 ? String(otherLocations[0].id) : '',
+        reason: '',
+    });
+    const { data, processing } = form;
+    // "request" is about the whole record, not one of the fields.
+    const errors: Partial<Record<string, string>> = form.errors;
+
+    return (
+        <Dialog open onOpenChange={(open) => !open && onClose()}>
+            <DialogContent>
+                <DialogHeader>
+                    <DialogTitle>Move to another location</DialogTitle>
+                    <DialogDescription>
+                        {record.planned
+                            ? `The planned shift stays at ${location.name}, so this record will show as having no shift.`
+                            : `This record will no longer show at ${location.name}.`}
+                    </DialogDescription>
+                </DialogHeader>
+                <form
+                    className="space-y-6"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        form.submit(
+                            RecordsController.move({
+                                location: location.id,
+                                record: record.id,
+                            }),
+                            { onSuccess: onClose },
+                        );
+                    }}
+                >
+                    <div className="grid gap-2">
+                        <Label htmlFor="move_location">New location</Label>
+                        <Select
+                            value={data.location_id}
+                            onValueChange={(id) =>
+                                form.setData('location_id', id)
+                            }
+                        >
+                            <SelectTrigger
+                                id="move_location"
+                                className="w-full"
+                            >
+                                <SelectValue placeholder="Choose" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {otherLocations.map(({ id, name }) => (
+                                    <SelectItem key={id} value={String(id)}>
+                                        {name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <InputError message={errors.location_id} />
+                    </div>
+                    <div className="grid gap-2">
+                        <Label htmlFor="move_reason">Reason</Label>
+                        <Input
+                            id="move_reason"
+                            maxLength={500}
+                            value={data.reason}
+                            onChange={(event) =>
+                                form.setData('reason', event.target.value)
+                            }
+                            required
+                        />
+                        <InputError message={errors.reason} />
+                    </div>
+                    <InputError message={errors.request} />
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={onClose}
+                        >
+                            Cancel
+                        </Button>
+                        <Button disabled={processing}>Move record</Button>
+                    </DialogFooter>
+                </form>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
 export default function Record({
     record,
     requests,
     history,
     approvalProblem,
     photos,
+    otherLocations,
 }: Props) {
+    const location = useCurrentLocation();
+    const [isMoving, setIsMoving] = useState(false);
     const [editing, setEditing] = useState<'times' | 'reopen' | null>(null);
     const [answering, setAnswering] = useState<OpenRequest | null>(null);
     const [error, setError] = useState<string>();
@@ -153,14 +289,17 @@ export default function Record({
 
     const answerEarlyStart = (counts: boolean) =>
         router.put(
-            RecordsController.answerEarlyStarts().url,
+            RecordsController.answerEarlyStarts(location.id).url,
             { ids: [record.id], counts },
             { preserveScroll: true },
         );
 
     const approve = () =>
         router.put(
-            RecordsController.approve(record.id).url,
+            RecordsController.approve({
+                location: location.id,
+                record: record.id,
+            }).url,
             {},
             {
                 preserveScroll: true,
@@ -337,6 +476,16 @@ export default function Record({
                                                 >
                                                     Correct times
                                                 </Button>
+                                                {otherLocations.length > 0 && (
+                                                    <Button
+                                                        variant="outline"
+                                                        onClick={() =>
+                                                            setIsMoving(true)
+                                                        }
+                                                    >
+                                                        Move to another location
+                                                    </Button>
+                                                )}
                                             </>
                                         )}
                                         {status === 'approved' && (
@@ -351,7 +500,7 @@ export default function Record({
                                         )}
                                         <Button variant="ghost" asChild>
                                             <Link
-                                                href={index({
+                                                href={index(location.id, {
                                                     query: { date: record.day },
                                                 })}
                                             >
@@ -380,7 +529,12 @@ export default function Record({
                                     {photos.map((photo) => (
                                         <li key={photo.id} className="text-sm">
                                             <img
-                                                src={showPhoto(photo.id).url}
+                                                src={
+                                                    showPhoto({
+                                                        location: location.id,
+                                                        photo: photo.id,
+                                                    }).url
+                                                }
                                                 alt={`${record.staff}, ${photo.label}`}
                                                 className="mb-1 h-36 rounded-lg border"
                                             />
@@ -429,6 +583,14 @@ export default function Record({
                 </div>
             </div>
 
+            {isMoving && (
+                <Moving
+                    record={record}
+                    otherLocations={otherLocations}
+                    onClose={() => setIsMoving(false)}
+                />
+            )}
+
             {answering && (
                 <RequestDialog
                     key={answering.id}
@@ -440,9 +602,9 @@ export default function Record({
     );
 }
 
-Record.layout = {
+Record.layout = ({ location }: { location: CurrentLocation }) => ({
     breadcrumbs: [
-        { title: 'Attendance', href: index() },
-        { title: 'Record', href: index() },
+        { title: 'Attendance', href: index(location.id) },
+        { title: 'Record', href: index(location.id) },
     ],
-};
+});

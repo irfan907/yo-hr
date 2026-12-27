@@ -4,6 +4,8 @@
 
 Staff clock in and out and take breaks from the app. The owner sees planned times beside actual times, with anything unusual flagged. The system never makes up a missing time.
 
+Every owner screen shows one location. “A setting” below means that location's own setting.
+
 ## How it works
 
 1. The app's Home screen asks `GET /api/home` what to show. `situation` is `ready`, `too_early`, `working`, `on_break`, `finished` or `no_shift`.
@@ -47,7 +49,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 
 ### Automatic approval
 
-- Off until the owner turns it on in Settings. It happens when someone clocks out, in any way.
+- Off until the owner turns it on in Location settings. It happens when someone clocks out, in any way.
 - Only for a planned shift with no flags and no waiting request.
 - An early clock-in within the allowed time (a setting) is approved as Don't count, so hours start at the planned start. The owner can reopen the record to count it. If the owner already answered, that answer stays.
 - Records already waiting, and ones the owner corrects or reopens, still need the owner.
@@ -59,7 +61,8 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Records with an open flag can't be approved from the list. The owner opens them and approves them there.
 - Changing the clock-in asks the early start question again.
 - A record can't overlap another one for the same person, or be in the future.
-- An added record is at its shift's location, or without a shift at one the person is assigned to.
+- An added record is at the open location, and the person must be assigned there.
+- A record at the wrong location can be moved to another of the person's active locations, with a reason, before it is approved. It loses its shift, which belongs to the old location, so it becomes Unscheduled. Its waiting requests move too.
 
 ### My hours
 
@@ -73,6 +76,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - Accepting a break or other request changes nothing by itself. The owner corrects the record.
 - Rejecting a provisional clock-out leaves the record incomplete. Rejecting a provisional clock-in rejects the whole record: it is kept, never counts, and the shift is free again.
 - A forgotten clock-in with no record makes one for that day's shift.
+- A request belongs to the location of its record or that day's shift. If it could be about several, each of them sees it until one answers.
 
 ### Today
 
@@ -93,7 +97,7 @@ Staff clock in and out and take breaks from the app. The owner sees planned time
 - The app hides everything else while the mode is on. It can't stop someone leaving the app: use Guided Access (iPad) or screen pinning (Android).
 - The PIN alone says who is clocking in. It is sent with every request. Ten wrong PINs, for clocking or for turning it off, lock that tablet for five minutes.
 - The clocking rules are the same as in the app, using the tablet's location as the person's position.
-- Every clock-in, clock-out and break needs a photo, unless the owner turns kiosk photos off in Settings. Then a photo from an older app is ignored. Checking a PIN without doing anything saves none.
+- Every clock-in, clock-out and break needs a photo, unless the owner turns kiosk photos off in that location's settings. Then a photo from an older app is ignored. Checking a PIN without doing anything saves none.
 - Photos are private files that only the owner can open, on the record. Finalising payroll deletes them. `photos:delete-old` runs every day and deletes any older than 90 days, finalised or not. They are never in backups.
 
 ## Notifications

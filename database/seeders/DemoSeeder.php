@@ -191,7 +191,9 @@ class DemoSeeder extends Seeder
             }
         }
 
-        OffDay::query()->create(['staff_id' => $staff['Priya Patel']->id, 'day' => $this->thisMonday->addWeek()]);
+        foreach ([$this->highStreet, $this->stationRoad] as $location) {
+            OffDay::query()->create(['location_id' => $location->id, 'staff_id' => $staff['Priya Patel']->id, 'day' => $this->thisMonday->addWeek()]);
+        }
     }
 
     private function addShift(Staff $staff, Location $location, CarbonImmutable $day, CarbonImmutable $startsAt, CarbonImmutable $endsAt, ?CarbonImmutable $publishedAt): Shift

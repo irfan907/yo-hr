@@ -97,7 +97,7 @@ test('today groups everyone by what they are doing', function () {
     makeShift($later, '2026-12-31 09:00', '2026-12-31 17:00');
     makeRecord(makeShift($missed), '2026-12-29 09:00', null);
 
-    $this->get(route('home'))->assertOk()->assertInertia(fn (Assert $page) => $page
+    $this->get(route('attendance.today'))->assertOk()->assertInertia(fn (Assert $page) => $page
         ->component('attendance/today')
         ->has('groups.working', 1)->where('groups.working.0.staff', 'On Time')
         ->has('groups.on_break', 1)->where('groups.on_break.0.staff', 'On Break')
@@ -111,12 +111,12 @@ test('a night shift from yesterday stays on today after midnight', function () {
     $shift = makeShift($this->sam, '2026-12-30 22:00', '2026-12-31 06:00');
     $other = makeLocation('Station Road');
     $this->travelTo('2026-12-31 00:30');
-    $this->get(route('home'))->assertInertia(fn (Assert $page) => $page->has('groups.late', 1));
+    $this->get(route('attendance.today'))->assertInertia(fn (Assert $page) => $page->has('groups.late', 1));
 
     makeRecord($shift, '2026-12-30 22:00', null);
     $this->travelTo('2026-12-31 05:00');
-    $this->get(route('home'))->assertInertia(fn (Assert $page) => $page->has('groups.working', 1)->has('toCheck', 0));
-    $this->get(route('home', ['location' => $other->id]))->assertInertia(fn (Assert $page) => $page->has('groups.working', 0));
+    $this->get(route('attendance.today'))->assertInertia(fn (Assert $page) => $page->has('groups.working', 1)->has('toCheck', 0));
+    $this->get(route('attendance.today', $other))->assertInertia(fn (Assert $page) => $page->has('groups.working', 0));
 });
 
 test('more people do not mean more database queries', function (string $route) {
@@ -136,4 +136,30 @@ test('more people do not mean more database queries', function (string $route) {
     $addPeople(3, 10);
 
     expect($countQueries())->toBe($withFew);
-})->with(['Today' => 'home', 'Attendance' => 'attendance.index']);
+})->with(['Today' => 'attendance.today', 'Attendance' => 'attendance.index']);
+
+test('each location decides what is late and when a clock-out is missed', function () {
+    $relaxed = makeLocation('Station Road');
+    $relaxed->update(['late_after_minutes' => 30, 'missed_clock_out_minutes' => 240]);
+    $times = ['2026-12-29 09:20', '2026-12-29 19:30'];
+
+    expect(flagsOf(makeRecord(makeShift($this->sam, changes: ['planned_break_minutes' => 0]), ...$times)))->toBe(['late', 'finished_late', 'missed_clock_out'])
+        ->and(flagsOf(makeRecord(makeShift(makeStaff('Priya Patel', location: $relaxed), changes: ['planned_break_minutes' => 0]), ...$times)))->toBe(['finished_late']);
+
+    // Nobody has arrived, 10 minutes after the start.
+    makeShift($this->sam, '2026-12-30 11:50', '2026-12-30 17:00');
+    makeShift(makeStaff('Alex Reed', location: $relaxed), '2026-12-30 11:50', '2026-12-30 17:00');
+    $this->get(route('attendance.today'))->assertInertia(fn (Assert $page) => $page->has('groups.late', 1));
+    $this->get(route('attendance.today', $relaxed))->assertInertia(fn (Assert $page) => $page->has('groups.late', 0)->has('groups.due_later', 1));
+});
+
+test('attendance has only its own location’s records and people', function () {
+    $station = makeLocation('Station Road');
+    makeStaff('Priya Patel', location: $station);
+    $this->sam->locations()->attach($station);
+    makeRecord(makeShift($this->sam), '2026-12-29 09:00', '2026-12-29 17:00');
+
+    $this->get(route('attendance.index'))->assertInertia(fn (Assert $page) => $page->has('records', 1)->has('staff', 1));
+    $this->get(route('attendance.index', $station))->assertInertia(fn (Assert $page) => $page->has('records', 0)->has('staff', 2));
+    $this->get(route('attendance.today', $station))->assertInertia(fn (Assert $page) => $page->has('toCheck', 0));
+});

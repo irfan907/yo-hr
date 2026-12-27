@@ -8,8 +8,8 @@ use App\Enums\RequestStatus;
 use App\Models\AttendanceBreak;
 use App\Models\AttendancePhoto;
 use App\Models\AttendanceRecord;
-use App\Models\BusinessSetting;
 use App\Models\ChangeLog;
+use App\Models\Location;
 use App\Models\Shift;
 use App\Models\Staff;
 use App\Models\StaffRequest;
@@ -34,18 +34,17 @@ class AttendanceService
     public function __construct(private PayService $payService) {}
 
     /**
-     * Every record in these days, plus shifts nobody turned up for.
+     * Every record at a location in these days, plus shifts nobody turned up for.
      *
-     * @param  array{staff?: int|null, location?: int|null}  $filters
      * @return Collection<int, array<string, mixed>>
      */
-    public function list(CarbonImmutable $from, CarbonImmutable $to, array $filters = []): Collection
+    public function list(CarbonImmutable $from, CarbonImmutable $to, Location $location, ?int $staffId = null): Collection
     {
         $matching = fn (Builder $query) => $query
+            ->where('location_id', $location->id)
             ->whereDate('day', '>=', $from)
             ->whereDate('day', '<=', $to)
-            ->when($filters['staff'] ?? null, fn (Builder $query, int $id) => $query->where('staff_id', $id))
-            ->when($filters['location'] ?? null, fn (Builder $query, int $id) => $query->where('location_id', $id));
+            ->when($staffId, fn (Builder $query) => $query->where('staff_id', $staffId));
 
         $records = AttendanceRecord::query()->tap($matching)->with(self::RECORD_DETAILS)->get();
         $absences = $this->absences()->tap($matching)->with(['staff', 'location'])->get();
@@ -61,10 +60,9 @@ class AttendanceService
      *
      * @return array<string, Collection<int, array<string, mixed>>>
      */
-    public function today(?int $locationId): array
+    public function today(Location $location): array
     {
-        $atLocation = fn (Builder $query) => $query
-            ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId));
+        $atLocation = fn (Builder $query) => $query->where('location_id', $location->id);
 
         // Night shifts from yesterday are here because they are still open.
         [$onBreak, $working] = AttendanceRecord::query()
@@ -88,7 +86,7 @@ class AttendanceService
             ->orderBy('starts_at')
             ->get()
             ->toBase();
-        $lateFrom = now()->startOfMinute()->subMinutes(BusinessSetting::current()->late_after_minutes);
+        $lateFrom = now()->startOfMinute()->subMinutes($location->late_after_minutes);
         [$finished, $current] = $notClockedIn->partition(fn (Shift $shift) => $shift->ends_at->lte(now()));
         [$late, $due] = $current->partition(fn (Shift $shift) => $shift->starts_at->lt($lateFrom));
 
@@ -102,20 +100,15 @@ class AttendanceService
     }
 
     /**
-     * Requests waiting for an answer, oldest first. One without a record shows for every
-     * location that person works at.
+     * Requests waiting for an answer, oldest first.
      *
      * @return Collection<int, covariant array<string, mixed>>
      */
-    public function openRequests(?int $locationId): Collection
+    public function openRequests(Location $location): Collection
     {
         return StaffRequest::query()
+            ->at($location)
             ->where('status', RequestStatus::Waiting)
-            ->when($locationId, fn (Builder $query) => $query->where(fn (Builder $query) => $query
-                ->whereRelation('attendanceRecord', 'location_id', $locationId)
-                ->orWhere(fn (Builder $query) => $query
-                    ->whereNull('attendance_record_id')
-                    ->whereRelation('staff.locations', 'locations.id', $locationId))))
             ->with(['staff', 'attendanceRecord' => self::RECORD_DETAILS])
             ->oldest('id')
             ->get()
@@ -135,10 +128,10 @@ class AttendanceService
      *
      * @return Collection<int, array<string, mixed>>
      */
-    public function toCheck(?int $locationId): Collection
+    public function toCheck(Location $location): Collection
     {
         return AttendanceRecord::query()
-            ->when($locationId, fn (Builder $query) => $query->where('location_id', $locationId))
+            ->where('location_id', $location->id)
             ->whereNull('approved_at')
             ->with(self::RECORD_DETAILS)
             ->orderBy('clocked_in_at')
@@ -166,7 +159,7 @@ class AttendanceService
 
         $values = array_keys(array_filter([
             AttendanceFlag::EarlyStart->value => $shift && $clockedIn->lt($shift->starts_at),
-            AttendanceFlag::Late->value => $shift && $clockedIn->gt($shift->starts_at->addMinutes(BusinessSetting::current()->late_after_minutes)),
+            AttendanceFlag::Late->value => $shift && $clockedIn->gt($shift->starts_at->addMinutes($record->location->late_after_minutes)),
             AttendanceFlag::LeftEarly->value => $shift && $clockedOut?->lt($shift->ends_at),
             AttendanceFlag::FinishedLate->value => $shift && $clockedOut?->gt($shift->ends_at->addMinutes(self::FINISHED_LATE_AFTER_MINUTES)),
             AttendanceFlag::MissedClockOut->value => ($record->clocked_out_at ?? now())->gte($this->clockOutLimit($record)),
@@ -249,7 +242,7 @@ class AttendanceService
                     'end' => $break->ended_at?->format('Y-m-d\TH:i') ?? '',
                 ]),
             ],
-            'requests' => $this->openRequests(null)->where('record.id', $record->id)->values(),
+            'requests' => $this->openRequests($record->location)->where('record.id', $record->id)->values(),
             'history' => $this->history($record),
             'approvalProblem' => $this->approvalProblem($record),
             'photos' => $record->photos->map(fn (AttendancePhoto $photo) => [
@@ -280,6 +273,7 @@ class AttendanceService
                 'record approved' => 'Approved',
                 'record approved automatically' => 'Approved automatically',
                 'record reopened' => 'Reopened',
+                'record moved' => 'Moved to another location',
                 default => $log->action,
             },
             'by' => $log->user?->name,
@@ -338,7 +332,7 @@ class AttendanceService
     }
 
     /**
-     * Only the changes a person can read: times and breaks.
+     * Only the changes a person can read: times, breaks and the location.
      *
      * @return list<array{label: string, old: string|null, new: string|null}>
      */
@@ -355,6 +349,10 @@ class AttendanceService
                     'new' => $time($log->new_values[$field])?->format('D j M, g:ia'),
                 ];
             }
+        }
+
+        if (isset($log->new_values['location'])) {
+            $changes[] = ['label' => 'Location', 'old' => $log->old_values['location'] ?? null, 'new' => $log->new_values['location']];
         }
 
         if (isset($log->new_values['breaks'])) {
@@ -401,7 +399,7 @@ class AttendanceService
     private function clockOutLimit(AttendanceRecord $record): CarbonImmutable
     {
         return $record->shift
-            ? $record->shift->ends_at->addMinutes(BusinessSetting::current()->missed_clock_out_minutes)
+            ? $record->shift->ends_at->addMinutes($record->location->missed_clock_out_minutes)
             : $record->clocked_in_at->addHours(self::UNSCHEDULED_LIMIT_HOURS);
     }
 

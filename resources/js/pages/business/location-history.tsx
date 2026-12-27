@@ -1,9 +1,10 @@
 import { Head } from '@inertiajs/react';
 import Heading from '@/components/heading';
-import { index } from '@/routes/locations';
+import { useCurrentLocation } from '@/hooks/use-current-location';
+import { history } from '@/routes/locations';
+import type { CurrentLocation } from '@/types';
 
 type Props = {
-    location: { id: number; name: string };
     /** The most entries shown. */
     limit: number;
     entries: {
@@ -20,7 +21,9 @@ type Props = {
     }[];
 };
 
-export default function LocationHistory({ location, limit, entries }: Props) {
+export default function LocationHistory({ limit, entries }: Props) {
+    const location = useCurrentLocation();
+
     return (
         <>
             <Head title={`${location.name} history`} />
@@ -81,9 +84,6 @@ export default function LocationHistory({ location, limit, entries }: Props) {
     );
 }
 
-LocationHistory.layout = {
-    breadcrumbs: [
-        { title: 'Locations', href: index() },
-        { title: 'History', href: index() },
-    ],
-};
+LocationHistory.layout = ({ location }: { location: CurrentLocation }) => ({
+    breadcrumbs: [{ title: 'History', href: history(location.id) }],
+});

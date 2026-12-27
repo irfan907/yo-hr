@@ -5,7 +5,8 @@ namespace App\Modules\Attendance;
 use App\Enums\KioskAction;
 use App\Http\Controllers\Controller;
 use App\Models\AttendancePhoto;
-use App\Models\BusinessSetting;
+use App\Models\Kiosk;
+use App\Models\Location;
 use App\Models\Staff;
 use Illuminate\Container\Attributes\CurrentUser;
 use Illuminate\Http\JsonResponse;
@@ -28,10 +29,13 @@ class KioskController extends Controller
      */
     public function show(#[CurrentUser('staff')] Staff $account): JsonResponse
     {
+        $locations = $account->can_use_kiosk_mode ? $this->kioskService->locations($account) : collect();
+
         return response()->json([
             'can_use' => $account->can_use_kiosk_mode,
-            'needs_photo' => BusinessSetting::current()->takes_kiosk_photos,
-            'locations' => $account->can_use_kiosk_mode ? $this->kioskService->locations($account)->map->only(['id', 'name'])->values() : [],
+            // The app asks for the camera before a location is chosen, so one that takes photos is enough.
+            'needs_photo' => $locations->isEmpty() || $locations->contains(fn (Location $location) => $location->takes_kiosk_photos),
+            'locations' => $locations->map->only(['id', 'name'])->values(),
         ]);
     }
 
@@ -55,16 +59,16 @@ class KioskController extends Controller
      */
     public function checkPin(Request $request, #[CurrentUser('staff')] Staff $account): JsonResponse
     {
-        $this->kioskService->find($account);
+        $kiosk = $this->kioskService->find($account);
 
-        return $this->describe($this->kioskService->findStaff($account, $this->validatePin($request)));
+        return $this->describe($kiosk, $this->kioskService->findStaff($account, $this->validatePin($request)));
     }
 
     public function clock(Request $request, #[CurrentUser('staff')] Staff $account): JsonResponse
     {
         $kiosk = $this->kioskService->find($account);
         $staff = $this->kioskService->findStaff($account, $this->validatePin($request));
-        $needsPhoto = BusinessSetting::current()->takes_kiosk_photos;
+        $needsPhoto = $kiosk->location->takes_kiosk_photos;
         $validated = $request->validate([
             'action' => ['required', Rule::enum(KioskAction::class)],
             'without_shift' => ['boolean'],
@@ -76,13 +80,13 @@ class KioskController extends Controller
 
         $this->kioskService->clock($kiosk, $staff, KioskAction::from($validated['action']), $photo, $request->boolean('without_shift'));
 
-        return $this->describe($staff);
+        return $this->describe($kiosk, $staff);
     }
 
     /**
-     * For the owner, in the admin panel.
+     * In the admin panel, for the record's own location.
      */
-    public function photo(AttendancePhoto $photo): StreamedResponse
+    public function photo(Location $location, AttendancePhoto $photo): StreamedResponse
     {
         abort_unless(Storage::disk(AttendancePhoto::DISK)->exists($photo->path), 404);
 
@@ -110,8 +114,8 @@ class KioskController extends Controller
         return $contents;
     }
 
-    private function describe(Staff $staff): JsonResponse
+    private function describe(Kiosk $kiosk, Staff $staff): JsonResponse
     {
-        return response()->json(['name' => $staff->name, 'needs_photo' => BusinessSetting::current()->takes_kiosk_photos, ...$this->clockService->home($staff)]);
+        return response()->json(['name' => $staff->name, 'needs_photo' => $kiosk->location->takes_kiosk_photos, ...$this->clockService->home($staff)]);
     }
 }

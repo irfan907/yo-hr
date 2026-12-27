@@ -7,11 +7,14 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
+ * A day the manager of one location marked someone Off there.
+ *
  * @property int $id
+ * @property int $location_id
  * @property int $staff_id
  * @property CarbonImmutable $day
  */
-#[Fillable(['staff_id', 'day'])]
+#[Fillable(['location_id', 'staff_id', 'day'])]
 class OffDay extends Model
 {
     /**

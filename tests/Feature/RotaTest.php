@@ -2,6 +2,7 @@
 
 use App\Enums\PayKind;
 use App\Models\ChangeLog;
+use App\Models\Location;
 use App\Models\OffDay;
 use App\Models\Shift;
 use App\Models\Staff;
@@ -31,6 +32,7 @@ function shiftInput(Staff $staff, array $changes = []): array
 
 test('guests cannot open the rota', function () {
     auth()->logout();
+    makeLocation();
     $this->get(route('rota.index'))->assertRedirect(route('login'));
 });
 
@@ -80,17 +82,22 @@ test('a night shift counts the time that really passes when the clocks change', 
 
 test('shifts that are not allowed are refused', function (array $changes, string $field) {
     $staff = makeStaff();
-    makeLocation('Not assigned');
-    OffDay::create(['staff_id' => $staff->id, 'day' => '2026-12-31']);
+    OffDay::create(['location_id' => $staff->locations->first()->id, 'staff_id' => $staff->id, 'day' => '2026-12-31']);
 
     $this->post(route('shifts.store'), shiftInput($staff, $changes))->assertSessionHasErrors($field);
     expect(Shift::count())->toBe(0);
 })->with([
     'end equal to start' => [['end' => '09:00'], 'end'],
-    'location not assigned' => [['location_id' => 2], 'staff_id'],
     'day marked Off' => [['day' => '2026-12-31'], 'staff_id'],
     'break as long as the shift' => [['end' => '09:30'], 'planned_break_minutes'],
 ]);
+
+test('someone cannot be given a shift at a location they are not assigned to', function () {
+    $staff = makeStaff();
+
+    $this->post(route('shifts.store', makeLocation('Not assigned')), shiftInput($staff))->assertSessionHasErrors('staff_id');
+    expect(Shift::count())->toBe(0);
+});
 
 test('inactive staff cannot be given a shift', function () {
     $staff = makeStaff();
@@ -99,18 +106,26 @@ test('inactive staff cannot be given a shift', function () {
     $this->post(route('shifts.store'), shiftInput($staff))->assertSessionHasErrors('staff_id');
 });
 
-test('overlapping shifts at two locations show a warning and can be saved anyway', function () {
+test('overlapping shifts at one location show a warning with the other shift', function () {
+    $staff = makeStaff();
+    $this->post(route('shifts.store'), shiftInput($staff));
+
+    $this->post(route('shifts.store'), shiftInput($staff, ['start' => '16:00', 'end' => '20:00']))
+        ->assertSessionHasErrors(['overlap' => 'Sam Shaw already works 09:00 to 17:00 on Tue 29 Dec.']);
+});
+
+test('a shift overlapping another location shows a warning without its details, and can be saved anyway', function () {
     $staff = makeStaff('Sam Shaw', location: makeLocation('High Street'));
     $station = makeLocation('Station Road');
     $staff->locations()->attach($station);
     $this->post(route('shifts.store'), shiftInput($staff));
-    $overlap = shiftInput($staff, ['location_id' => $station->id, 'start' => '16:00', 'end' => '20:00']);
+    $overlap = shiftInput($staff, ['start' => '16:00', 'end' => '20:00']);
 
-    $this->post(route('shifts.store'), $overlap)
-        ->assertSessionHasErrors(['overlap' => 'Sam Shaw already works 09:00 to 17:00 on Tue 29 Dec at High Street.']);
+    $this->post(route('shifts.store', $station), $overlap)
+        ->assertSessionHasErrors(['overlap' => 'Sam Shaw is already working elsewhere at this time.']);
     expect(Shift::count())->toBe(1);
 
-    $this->post(route('shifts.store'), [...$overlap, 'allow_overlap' => true])->assertSessionHasNoErrors();
+    $this->post(route('shifts.store', $station), [...$overlap, 'allow_overlap' => true])->assertSessionHasNoErrors();
     expect(Shift::count())->toBe(2);
 });
 
@@ -155,10 +170,10 @@ test('copy last week skips inactive staff, Off days and overlaps, and lists them
         $rota->saveShift(shiftInput($person, ['day' => $day]), false);
     }
     $priya->update(['is_active' => false]);
-    OffDay::create(['staff_id' => $sam->id, 'day' => '2026-12-29']);
+    OffDay::create(['location_id' => $sam->locations->first()->id, 'staff_id' => $sam->id, 'day' => '2026-12-29']);
     $rota->saveShift(shiftInput($sam, ['day' => '2026-12-30', 'start' => '12:00', 'end' => '20:00']), false);
 
-    $this->post(route('rota.copy'), ['week' => '2026-12-28', 'location_id' => null])
+    $this->post(route('rota.copy'), ['week' => '2026-12-28'])
         ->assertInertiaFlash('copyResult', [
             'copied' => 2,
             'skipped' => [
@@ -168,7 +183,7 @@ test('copy last week skips inactive staff, Off days and overlaps, and lists them
             ],
         ]);
 
-    $this->post(route('rota.copy'), ['week' => '2026-12-28', 'location_id' => null]);
+    $this->post(route('rota.copy'), ['week' => '2026-12-28']);
     expect(Shift::whereDate('day', '2026-12-28')->count())->toBe(2);
 });
 
@@ -180,16 +195,16 @@ test('copied shifts keep their local time when the clocks change', function () {
     expect(Shift::latest('id')->first()->starts_at->format('Y-m-d H:i'))->toBe('2027-03-30 09:00');
 });
 
-test('planned hours cover every location and take off only unpaid breaks', function () {
+test('planned hours are for one location and take off only unpaid breaks', function () {
     $staff = makeStaff('Sam Shaw', makePayType(paidBreakMinutes: 20), makeLocation('High Street'));
     $station = makeLocation('Station Road');
     $staff->locations()->attach($station);
     $this->post(route('shifts.store'), shiftInput($staff));
-    $this->post(route('shifts.store'), shiftInput($staff, ['day' => '2026-12-30', 'location_id' => $station->id]));
+    $this->post(route('shifts.store', $station), shiftInput($staff, ['day' => '2026-12-30']));
 
-    $this->get(route('rota.index', ['location' => $station->id]))->assertInertia(fn (Assert $page) => $page
+    $this->get(route('rota.index', $station))->assertInertia(fn (Assert $page) => $page
         ->has('shifts', 1)
-        ->where('staff.0.planned_minutes', 2 * (480 - 10)));
+        ->where('staff.0.planned_minutes', 480 - 10));
 });
 
 test('a location with future shifts cannot be deactivated', function () {
@@ -228,8 +243,8 @@ test('staff see a shift only after its week is published for its location', func
     $sam = makeStaff(location: $highStreet);
     $sam->locations()->attach($stationRoad);
     $priya = makeStaff('Priya Patel', location: $highStreet);
-    $this->post(route('shifts.store'), shiftInput($sam, ['location_id' => $highStreet->id, 'start' => '22:00', 'end' => '06:00', 'note' => 'Lock up']));
-    $this->post(route('shifts.store'), shiftInput($sam, ['location_id' => $stationRoad->id, 'day' => '2026-12-30']));
+    $this->post(route('shifts.store'), shiftInput($sam, ['start' => '22:00', 'end' => '06:00', 'note' => 'Lock up']));
+    $this->post(route('shifts.store', $stationRoad), shiftInput($sam, ['day' => '2026-12-30']));
     $this->put(route('rota.off'), ['staff_id' => $sam->id, 'day' => '2027-01-01', 'is_off' => true]);
     $calendar = fn (Staff $staff) => $this->actingAs($staff, 'staff')->getJson('/api/rota')->assertOk()->json('weeks');
 
@@ -239,7 +254,7 @@ test('staff see a shift only after its week is published for its location', func
         ->and(collect($week['days'])->pluck('shifts')->flatten(1))->toBeEmpty()
         ->and(collect($week['days'])->where('is_off', true))->toBeEmpty();
 
-    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $highStreet->id])->assertSessionHasNoErrors();
+    $this->post(route('rota.publish', $highStreet), ['week' => '2026-12-28'])->assertSessionHasNoErrors();
 
     $weeks = $calendar($sam);
     expect($weeks)->toHaveCount(4)
@@ -258,8 +273,7 @@ test('staff see a shift only after its week is published for its location', func
 
 test('changes to a published week are visible straight away', function () {
     $staff = makeStaff();
-    $locationId = $staff->locations->first()->id;
-    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $locationId]);
+    $this->post(route('rota.publish'), ['week' => '2026-12-28']);
 
     $this->post(route('shifts.store'), shiftInput($staff));
     $shift = Shift::sole();
@@ -275,18 +289,17 @@ test('changes to a published week are visible straight away', function () {
 
 test('copied shifts stay drafts in a published week until it is published again', function () {
     $staff = makeStaff();
-    $locationId = $staff->locations->first()->id;
     $this->post(route('shifts.store'), shiftInput($staff, ['day' => '2026-12-22']));
-    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $locationId]);
+    $this->post(route('rota.publish'), ['week' => '2026-12-28']);
     $this->post(route('rota.copy'), ['week' => '2026-12-28']);
     $copy = Shift::query()->latest('id')->first();
 
     $this->put(route('shifts.update', $copy), shiftInput($staff, ['end' => '16:00']));
     expect($copy->refresh()->published_at)->toBeNull();
     $this->get(route('rota.index'))->assertInertia(fn (Assert $page) => $page
-        ->where('locations.0.is_published', true)->where('locations.0.draft_count', 1)->where('shifts.0.is_draft', true));
+        ->where('publishing', ['is_published' => true, 'draft_count' => 1])->where('shifts.0.is_draft', true));
 
-    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $locationId]);
+    $this->post(route('rota.publish'), ['week' => '2026-12-28']);
     expect($copy->refresh()->published_at)->not->toBeNull();
 });
 
@@ -310,7 +323,7 @@ test('the day view has that day and night shifts still running from the day befo
         ->where('staff', fn ($staff) => $staff->pluck('planned_minutes', 'name')->all() === ['Jordan Lee' => 0, 'Sam Shaw' => 450]));
 });
 
-test('the person view has one person’s whole weeks for a month, at every location', function () {
+test('the person view has one person’s whole weeks for a month, at this location', function () {
     $high = makeLocation('High Street');
     $sam = makeStaff('Sam Shaw', makePayType(PayKind::SalaryOvertime), $high);
     $sam->locations()->attach($station = makeLocation('Station Road'));
@@ -319,7 +332,7 @@ test('the person view has one person’s whole weeks for a month, at every locat
     makeShift($sam, '2027-01-04 09:00', '2027-01-04 17:00');
     makeShift(makeStaff('Priya Patel'), '2026-12-02 09:00', '2026-12-02 17:00');
 
-    $this->get(route('rota.index', ['view' => 'person', 'staff' => $sam->id, 'date' => '2026-12-29', 'location' => $high->id]))->assertInertia(fn (Assert $page) => $page
+    $this->get(route('rota.index', ['view' => 'person', 'staff' => $sam->id, 'date' => '2026-12-29']))->assertInertia(fn (Assert $page) => $page
         ->where('staffId', $sam->id)
         ->where('period.previous', '2026-11-01')
         ->where('period.next', '2027-01-01')
@@ -327,8 +340,8 @@ test('the person view has one person’s whole weeks for a month, at every locat
         ->where('weeks.0.starts_on', '2026-11-30')
         ->where('weeks.0.planned_minutes', 450)
         ->where('weeks.0.contracted_minutes', 2400)
-        ->where('weeks.4.planned_minutes', 450)
-        ->has('shifts', 2)
+        ->where('weeks.4.planned_minutes', 0)
+        ->has('shifts', 1)
         // Everyone is listed, to choose someone else.
         ->has('staff', 2));
 
@@ -350,7 +363,7 @@ test('every rota change is in its location’s history', function () {
     $shift = Shift::sole();
     $this->put(route('shifts.update', $shift), shiftInput($staff));
     $this->put(route('shifts.update', $shift), shiftInput($staff, ['start' => '10:00']));
-    $this->post(route('rota.publish'), ['week' => '2026-12-28', 'location_id' => $locationId]);
+    $this->post(route('rota.publish'), ['week' => '2026-12-28']);
     $this->post(route('rota.copy'), ['week' => '2027-01-04']);
     $this->delete(route('shifts.destroy', $shift));
 
@@ -361,14 +374,98 @@ test('every rota change is in its location’s history', function () {
         ->and($change->new_values['times'])->toBe('10:00am to 5:00pm');
 });
 
-test('a shift moved to another location is in both histories', function () {
+test('a day marked Off or cleared is in the location’s history', function () {
     $staff = makeStaff();
-    $from = $staff->locations->first();
-    $to = makeLocation('Station Road');
-    $staff->locations()->attach($to);
-    $this->post(route('shifts.store'), shiftInput($staff));
+    $off = ['staff_id' => $staff->id, 'day' => '2026-12-29', 'is_off' => true];
 
-    $this->put(route('shifts.update', Shift::sole()), shiftInput($staff, ['location_id' => $to->id]))->assertSessionHasNoErrors();
+    $this->put(route('rota.off'), $off);
+    $this->put(route('rota.off'), $off);
+    $this->put(route('rota.off'), [...$off, 'is_off' => false]);
 
-    expect(rotaHistory($from->id))->toBe(['shift added', 'shift removed'])->and(rotaHistory($to->id))->toBe(['shift added']);
+    expect(rotaHistory($staff->locations->first()->id))->toBe(['marked Off', 'no longer Off']);
+    $this->get(route('locations.history'))->assertInertia(fn (Assert $page) => $page
+        ->has('entries', 2)->where('entries.1.details.0.new', 'Sam Shaw'));
+});
+
+test('a shift of another location is not found', function () {
+    $shift = makeShift($staff = makeStaff());
+    $other = makeLocation('Station Road');
+    $staff->locations()->attach($other);
+
+    $this->put(route('shifts.update', [$other, $shift]), shiftInput($staff, ['start' => '10:00']))->assertNotFound();
+    $this->delete(route('shifts.destroy', [$other, $shift]))->assertNotFound();
+
+    expect(Shift::sole()->starts_at->format('H:i'))->toBe('09:00');
+});
+
+test('the rota has only its own location’s people, shifts and Off days', function () {
+    [$high, $station] = [makeLocation(), makeLocation('Station Road')];
+    $sam = makeStaff(location: $high);
+    $sam->locations()->attach($station);
+    makeStaff('Priya Patel', location: $station);
+    makeShift($sam, changes: ['location_id' => $station->id]);
+    OffDay::create(['location_id' => $station->id, 'staff_id' => $sam->id, 'day' => '2026-12-30']);
+
+    $this->get(route('rota.index', $high))->assertInertia(fn (Assert $page) => $page
+        ->has('shifts', 0)->has('staff', 1)->where('staff.0.name', 'Sam Shaw')->where('staff.0.off_days', []));
+    $this->get(route('rota.index', $station))->assertInertia(fn (Assert $page) => $page
+        ->has('shifts', 1)->has('staff', 2)->where('staff.1.off_days', ['2026-12-30']));
+});
+
+test('someone Off at one location can still work at another that day', function () {
+    [$high, $station] = [makeLocation(), makeLocation('Station Road')];
+    $sam = makeStaff(location: $high);
+    $sam->locations()->attach($station);
+    $this->put(route('rota.off', $high), ['staff_id' => $sam->id, 'day' => '2026-12-29', 'is_off' => true])->assertSessionHasNoErrors();
+
+    $this->post(route('shifts.store', $high), shiftInput($sam))->assertSessionHasErrors('staff_id');
+    $this->post(route('shifts.store', $station), shiftInput($sam))->assertSessionHasNoErrors();
+    $this->put(route('rota.off', $station), ['staff_id' => $sam->id, 'day' => '2026-12-29', 'is_off' => true])->assertSessionHasErrors('off');
+});
+
+test('staff see a day as Off only when every location that published the week says so', function () {
+    [$high, $station] = [makeLocation(), makeLocation('Station Road')];
+    $sam = makeStaff(location: $high);
+    $sam->locations()->attach($station);
+    $isOff = fn () => app(RotaService::class)->calendar($sam)[0]['days'][1]['is_off'];
+    $markOff = fn (Location $location) => $this->put(route('rota.off', $location), ['staff_id' => $sam->id, 'day' => '2026-12-29', 'is_off' => true]);
+    $publish = fn (Location $location) => $this->post(route('rota.publish', $location), ['week' => '2026-12-28']);
+
+    $markOff($high);
+    expect($isOff())->toBeFalse();
+    $publish($high);
+    expect($isOff())->toBeTrue();
+    $publish($station);
+    expect($isOff())->toBeFalse();
+    $markOff($station);
+    expect($isOff())->toBeTrue();
+});
+
+test('copying and publishing a week leave other locations alone', function () {
+    [$high, $station] = [makeLocation(), makeLocation('Station Road')];
+    $sam = makeStaff(location: $high);
+    $priya = makeStaff('Priya Patel', location: $station);
+    makeShift($sam, '2026-12-22 09:00', '2026-12-22 17:00');
+    makeShift($priya, '2026-12-22 09:00', '2026-12-22 17:00');
+
+    $this->post(route('rota.copy', $high), ['week' => '2026-12-28'])->assertInertiaFlash('copyResult', ['copied' => 1, 'skipped' => []]);
+    $copy = Shift::query()->latest('id')->first();
+    expect(Shift::count())->toBe(3)->and($copy->location_id)->toBe($high->id);
+
+    $this->post(route('rota.publish', $station), ['week' => '2026-12-28']);
+    expect($copy->refresh()->published_at)->toBeNull();
+    $this->post(route('rota.publish', $high), ['week' => '2026-12-28']);
+    expect($copy->refresh()->published_at)->not->toBeNull()
+        ->and(rotaHistory($high->id))->toBe(['last week copied', 'rota published'])
+        ->and(rotaHistory($station->id))->toBe(['rota published']);
+});
+
+test('a copied shift that clashes with another location is skipped without its details', function () {
+    [$high, $station] = [makeLocation(), makeLocation('Station Road')];
+    $sam = makeStaff(location: $high);
+    $sam->locations()->attach($station);
+    makeShift($sam, '2026-12-22 09:00', '2026-12-22 17:00');
+    makeShift($sam, '2026-12-29 12:00', '2026-12-29 20:00', ['location_id' => $station->id]);
+
+    $this->post(route('rota.copy', $high), ['week' => '2026-12-28'])->assertInertiaFlash('copyResult.skipped', ['Tue 29 Dec, 09:00 to 17:00: Sam Shaw already has a shift at that time.']);
 });
