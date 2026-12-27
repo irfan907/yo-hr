@@ -8,14 +8,16 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * A week or month the owner has finished paying.
+ * A week or month one location has finished paying. Its records can't change until this is undone.
  *
  * @property int $id
+ * @property int $location_id
  * @property CarbonImmutable $starts_on
  * @property CarbonImmutable $ends_on
  * @property CarbonImmutable $finalised_at
+ * @property array<string, mixed>|null $totals what PayService::totals() gave, or null if finalised before these were kept
  */
-#[Fillable(['starts_on', 'ends_on', 'finalised_at'])]
+#[Fillable(['location_id', 'starts_on', 'ends_on', 'finalised_at', 'totals'])]
 class FinalisedPayroll extends Model
 {
     /**
@@ -23,6 +25,6 @@ class FinalisedPayroll extends Model
      */
     protected function casts(): array
     {
-        return ['starts_on' => 'immutable_date:Y-m-d', 'ends_on' => 'immutable_date:Y-m-d', 'finalised_at' => UtcDateTime::class];
+        return ['starts_on' => 'immutable_date:Y-m-d', 'ends_on' => 'immutable_date:Y-m-d', 'finalised_at' => UtcDateTime::class, 'totals' => 'array'];
     }
 }

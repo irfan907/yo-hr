@@ -48,7 +48,7 @@ class StaffController extends Controller
                     'job_role' => $staff->job_role,
                     'is_active' => $staff->is_active,
                     'locations' => $staff->locations->pluck('name'),
-                    'pay_type' => $staff->payTypeOn(today())?->name,
+                    'pay_types' => $staff->locations->map(fn (Location $location) => $staff->payTypeOn(today(), $location->id)?->name)->filter()->unique()->values(),
                     'invite_status' => $staff->inviteStatus()->value,
                 ]),
             'locations' => Location::query()->orderBy('name')->get(['id', 'name']),
@@ -69,12 +69,11 @@ class StaffController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $details = $this->validateDetails($request);
-        $payType = $this->validatePayType($request);
-
+        $payTypes = $this->validatePayTypes($request, $details['location_ids']);
         $pin = $this->validatePin($request);
 
-        $staff = DB::transaction(function () use ($details, $payType, $pin) {
-            $staff = $this->staffService->add($details['staff'], $details['location_ids'], $payType);
+        $staff = DB::transaction(function () use ($details, $payTypes, $pin) {
+            $staff = $this->staffService->add($details['staff'], $payTypes);
 
             if ($pin !== null) {
                 $this->loginService->createPin($staff, $pin);
@@ -113,7 +112,7 @@ class StaffController extends Controller
                     'end' => $shift->ends_at->format('H:i'),
                     'location' => $shift->location->name,
                 ]),
-                'pay_history' => $this->describePayHistory($staff),
+                'pay' => $this->describePay($staff),
             ],
             'today' => today()->toDateString(),
         ]);
@@ -123,10 +122,7 @@ class StaffController extends Controller
     {
         $details = $this->validateDetails($request, $staff);
 
-        DB::transaction(function () use ($staff, $details) {
-            $staff->update($details['staff']);
-            $staff->locations()->sync($details['location_ids']);
-        });
+        $this->staffService->update($staff, $details['staff'], $details['location_ids']);
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Details saved.']);
 
         return to_route('staff.edit', $staff);
@@ -134,9 +130,12 @@ class StaffController extends Controller
 
     public function changePay(Request $request, Staff $staff): RedirectResponse
     {
-        $startsOn = $request->validate(['starts_on' => ['required', 'date_format:Y-m-d']])['starts_on'];
+        $startsOn = $request->validate([
+            'pay_type_id' => ['required', 'integer'],
+            'starts_on' => ['required', 'date_format:Y-m-d'],
+        ], attributes: ['pay_type_id' => 'pay type'])['starts_on'];
 
-        $this->staffService->changePayType($staff, $this->validatePayType($request, $staff), CarbonImmutable::parse($startsOn));
+        $this->staffService->changePayType($staff, $this->validatePayType($request->input('pay_type_id'), $staff), CarbonImmutable::parse($startsOn));
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Pay change saved.']);
 
         return to_route('staff.edit', $staff);
@@ -200,34 +199,71 @@ class StaffController extends Controller
      */
     private function formOptions(?Staff $staff = null): array
     {
-        $assignedLocations = $staff?->locations->pluck('id') ?? [];
-        $currentPayType = $staff?->payTypeOn(today())?->id;
+        $locationIds = $staff?->locations->pluck('id') ?? [];
+        $payTypeIds = $staff?->payHistory->pluck('pay_type_id')->filter() ?? [];
 
         return [
-            'locations' => Location::query()->where('is_active', true)->orWhereIn('id', $assignedLocations)->orderBy('name')->get(['id', 'name']),
-            'payTypes' => PayType::query()->where('is_active', true)->orWhere('id', $currentPayType)->with('payRates')->orderBy('name')->get()
-                ->map(fn (PayType $payType) => [...$payType->only(['id', 'name']), 'rate' => $payType->rateOn(today())?->only(PayRate::AMOUNTS)]),
+            'locations' => Location::query()
+                ->where('is_active', true)
+                ->orWhereIn('id', $locationIds)
+                ->with(['payTypes' => fn ($query) => $query
+                    ->where(fn (Builder $query) => $query->where('is_active', true)->orWhereIn('id', $payTypeIds))
+                    ->with('payRates')
+                    ->orderBy('name')])
+                ->orderBy('name')
+                ->get()
+                ->map(fn (Location $location) => [
+                    ...$location->only(['id', 'name', 'currency']),
+                    'pay_types' => $location->payTypes->map(fn (PayType $payType) => [
+                        ...$payType->only(['id', 'name']),
+                        'rate' => $payType->rateOn(today())?->only(PayRate::AMOUNTS),
+                    ]),
+                ]),
         ];
+    }
+
+    /**
+     * Pay at each location they work at, and any they used to, by location name.
+     *
+     * @return list<array{location_id: int, location: string, currency: string, works_here: bool, pay_type_id: int|null, history: list<array{id: int, pay_type: string|null, starts_on: string, is_current: bool, rate: array<string, int|null>|null}>}>
+     */
+    private function describePay(Staff $staff): array
+    {
+        $locations = Location::query()
+            ->whereKey([...$staff->locations->pluck('id'), ...$staff->payHistory->pluck('location_id')])
+            ->orderBy('name')
+            ->get()
+            ->toBase();
+
+        return array_values($locations->map(fn (Location $location) => [
+            'location_id' => $location->id,
+            'location' => $location->name,
+            'currency' => $location->currency->value,
+            'works_here' => $staff->locations->contains($location),
+            'pay_type_id' => $staff->payTypeOn(today(), $location->id)?->id,
+            'history' => $this->describePayHistory($staff, $location),
+        ])->all());
     }
 
     /**
      * Newest first, each with the latest amounts it had, or will start with.
      *
-     * @return list<array{id: int, pay_type_id: int, pay_type: string, starts_on: string, is_current: bool, rate: array<string, int|null>|null}>
+     * @return list<array{id: int, pay_type: string|null, starts_on: string, is_current: bool, rate: array<string, int|null>|null}>
      */
-    private function describePayHistory(Staff $staff): array
+    private function describePayHistory(Staff $staff, Location $location): array
     {
         $lines = [];
         $lastDay = null;
 
-        foreach ($staff->payHistory->reverse() as $line) {
+        foreach ($staff->payHistory->where('location_id', $location->id)->reverse() as $line) {
             $shownOn = collect([today()->toImmutable(), $lastDay])->filter()->min()->max($line->starts_on);
             $lines[] = [
-                ...$line->only(['id', 'pay_type_id']),
-                'pay_type' => $line->payType->name,
+                'id' => $line->id,
+                // Empty from the day they stopped working there.
+                'pay_type' => $line->payType?->name,
                 'starts_on' => $line->starts_on->toDateString(),
                 'is_current' => $line->starts_on->lte(today()) && ($lastDay === null || $lastDay->gte(today())),
-                'rate' => $line->payType->rateOn($shownOn)?->only(PayRate::AMOUNTS),
+                'rate' => $line->payType?->rateOn($shownOn)?->only(PayRate::AMOUNTS),
             ];
             $lastDay = $line->starts_on->subDay();
         }
@@ -288,18 +324,41 @@ class StaffController extends Controller
         )['pin'] ?? null;
     }
 
-    private function validatePayType(Request $request, ?Staff $staff = null): PayType
+    /**
+     * One for each location, because each has its own.
+     *
+     * @param  list<int>  $locationIds
+     * @return list<PayType>
+     */
+    private function validatePayTypes(Request $request, array $locationIds): array
     {
-        $payTypeId = $request->validate(['pay_type_id' => ['required', 'integer', Rule::exists(PayType::class, 'id')]])['pay_type_id'];
-        $payType = PayType::query()->whereKey($payTypeId)->firstOrFail();
+        $rules = array_fill_keys(array_map(fn (int $id) => "pay_type_ids.{$id}", $locationIds), ['required', 'integer']);
+        $chosen = $request->validate($rules, ['pay_type_ids.*.required' => 'Choose a pay type for this location.'])['pay_type_ids'];
+        $payTypes = [];
+
+        foreach ($locationIds as $id) {
+            $payTypes[] = $payType = $this->validatePayType($chosen[$id], field: "pay_type_ids.{$id}");
+
+            if ($payType->location_id !== $id) {
+                throw ValidationException::withMessages(["pay_type_ids.{$id}" => 'This pay type is for another location.']);
+            }
+        }
+
+        return $payTypes;
+    }
+
+    private function validatePayType(mixed $id, ?Staff $staff = null, string $field = 'pay_type_id'): PayType
+    {
+        $payType = PayType::query()->whereKey($id)->first() ?? throw ValidationException::withMessages([$field => 'This pay type doesn’t exist any more.']);
         $problem = match (true) {
+            $staff && ! $staff->locations->contains('id', $payType->location_id) => 'This person doesn’t work at that location.',
             ! $payType->is_active && ! $staff?->payHistory->contains('pay_type_id', $payType->id) => 'This pay type is not active.',
             $payType->payRates->isEmpty() => 'This pay type has no amounts yet. Add them in Pay types first.',
             default => null,
         };
 
         if ($problem) {
-            throw ValidationException::withMessages(['pay_type_id' => $problem]);
+            throw ValidationException::withMessages([$field => $problem]);
         }
 
         return $payType;

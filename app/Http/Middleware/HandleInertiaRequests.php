@@ -47,9 +47,8 @@ class HandleInertiaRequests extends Middleware
                 'name' => $settings->brand_name,
                 'logoUrl' => $settings->logoUrl(),
             ],
-            'currency' => $settings->currency->value,
             // The one being managed, from the page's address, and the ones to switch to.
-            'location' => $location instanceof Location ? $location->only(['id', 'name', 'is_active']) : null,
+            'location' => $location instanceof Location ? $location->only(['id', 'name', 'is_active', 'currency']) : null,
             'locationChoices' => fn () => $request->user() ? Location::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']) : [],
             'hasTestTools' => TestTools::isEnabled(),
             'auth' => [

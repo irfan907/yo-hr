@@ -68,7 +68,7 @@ class RotaController extends Controller
                 'previous' => $previous->toDateString(),
                 'next' => $next->toDateString(),
             ],
-            'weeks' => $this->describeWeeks($view === 'day' ? $monday : $from, $to, $person, $shifts),
+            'weeks' => $this->describeWeeks($location, $view === 'day' ? $monday : $from, $to, $person, $shifts),
             'today' => today()->toDateString(),
             'staffId' => $person?->id,
             'publishing' => [
@@ -79,7 +79,7 @@ class RotaController extends Controller
                 'id' => $person->id,
                 'name' => $person->name,
                 'can_work_here' => $person->is_active && $person->locations->contains($location),
-                'contracted_minutes' => $person->payRateOn($monday)?->contracted_weekly_minutes,
+                'contracted_minutes' => $person->payRateOn($monday, $location->id)?->contracted_weekly_minutes,
                 'planned_minutes' => $shifts->where('staff_id', $person->id)->where('day', '>=', $from)->sum($this->rotaService->plannedMinutes(...)),
                 'off_days' => $offDays->get($person->id)?->map(fn (OffDay $offDay) => $offDay->day->toDateString())->values() ?? [],
             ]),
@@ -186,7 +186,7 @@ class RotaController extends Controller
      * @param  Collection<int, Shift>  $shifts
      * @return list<array{starts_on: string, days: list<string>, planned_minutes: int|null, contracted_minutes: int|null}>
      */
-    private function describeWeeks(CarbonImmutable $from, CarbonImmutable $to, ?Staff $person, Collection $shifts): array
+    private function describeWeeks(Location $location, CarbonImmutable $from, CarbonImmutable $to, ?Staff $person, Collection $shifts): array
     {
         $weeks = [];
 
@@ -198,7 +198,7 @@ class RotaController extends Controller
                 'planned_minutes' => $person
                     ? $shifts->filter(fn (Shift $shift) => in_array($shift->day->toDateString(), $days, true))->sum($this->rotaService->plannedMinutes(...))
                     : null,
-                'contracted_minutes' => $person?->payRateOn($monday)?->contracted_weekly_minutes,
+                'contracted_minutes' => $person?->payRateOn($monday, $location->id)?->contracted_weekly_minutes,
             ];
         }
 

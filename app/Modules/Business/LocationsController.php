@@ -2,6 +2,7 @@
 
 namespace App\Modules\Business;
 
+use App\Enums\Currency;
 use App\Enums\RequestStatus;
 use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
@@ -16,6 +17,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -26,7 +28,7 @@ class LocationsController extends Controller
 
     private const DETAILS = ['name', 'address', 'latitude', 'longitude', 'clock_in_distance_metres'];
 
-    private const RULES = ['late_after_minutes', 'earliest_clock_in_minutes', 'missed_clock_out_minutes', 'auto_approves_records', 'takes_kiosk_photos'];
+    private const RULES = ['late_after_minutes', 'earliest_clock_in_minutes', 'missed_clock_out_minutes', 'auto_approves_records', 'takes_kiosk_photos', 'currency'];
 
     /**
      * After login: straight to the only location, or a choice of several.
@@ -77,7 +79,7 @@ class LocationsController extends Controller
     }
 
     /**
-     * Who changed this location or its rota, newest first.
+     * Who changed this location or its rota, or finalised its payroll, newest first.
      */
     public function history(Location $location): Response
     {
@@ -112,7 +114,10 @@ class LocationsController extends Controller
      */
     public function edit(Location $location): Response
     {
-        return Inertia::render('business/location-settings', ['settings' => $location->only([...self::DETAILS, ...self::RULES])]);
+        return Inertia::render('business/location-settings', [
+            'settings' => $location->only([...self::DETAILS, ...self::RULES]),
+            'currencies' => array_map(fn (Currency $currency) => ['code' => $currency->value, 'label' => $currency->label()], Currency::cases()),
+        ]);
     }
 
     public function update(Request $request, Location $location): RedirectResponse
@@ -123,6 +128,7 @@ class LocationsController extends Controller
             'missed_clock_out_minutes' => ['required', 'integer', 'between:1,1440'],
             'auto_approves_records' => ['required', 'boolean'],
             'takes_kiosk_photos' => ['required', 'boolean'],
+            'currency' => ['required', Rule::enum(Currency::class)],
         ]);
         $this->saveWithLog($location->fill([...$this->validateLocation($request), ...$rules]), 'location changed');
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Settings saved.']);

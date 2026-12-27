@@ -55,7 +55,7 @@ class Staff extends Authenticatable
     }
 
     /**
-     * Everyone who works at a location, and anyone who used to and still has shifts or records there.
+     * Everyone who works at a location, and anyone who used to and still has shifts, records or pay there.
      *
      * @param  Builder<self>  $query
      */
@@ -63,6 +63,7 @@ class Staff extends Authenticatable
     {
         $query->where(fn (Builder $query) => $query
             ->whereRelation('locations', 'locations.id', $location->id)
+            ->orWhereRelation('payHistory', 'location_id', $location->id)
             ->orWhereIn('id', $location->shifts()->select('staff_id'))
             ->orWhereIn('id', $location->records()->select('staff_id')));
     }
@@ -76,22 +77,22 @@ class Staff extends Authenticatable
     }
 
     /**
-     * The first line of pay history also covers any day before it started.
+     * The pay type they are on at a location that day. The first line there also covers any day before it started.
      */
-    public function payTypeOn(CarbonInterface $day): ?PayType
+    public function payTypeOn(CarbonInterface $day, int $locationId): ?PayType
     {
-        $line = $this->payHistory->last(fn (StaffPayType $line) => $line->starts_on->toDateString() <= $day->toDateString())
-            ?? $this->payHistory->first();
+        $lines = $this->payHistory->where('location_id', $locationId);
+        $line = $lines->last(fn (StaffPayType $line) => $line->starts_on->toDateString() <= $day->toDateString()) ?? $lines->first();
 
         return $line?->payType;
     }
 
     /**
-     * The amounts of the pay type they are on that day.
+     * The amounts of the pay type they are on at a location that day.
      */
-    public function payRateOn(CarbonInterface $day): ?PayRate
+    public function payRateOn(CarbonInterface $day, int $locationId): ?PayRate
     {
-        return $this->payTypeOn($day)?->rateOn($day);
+        return $this->payTypeOn($day, $locationId)?->rateOn($day);
     }
 
     public function inviteStatus(): InviteStatus

@@ -105,7 +105,13 @@ class RecordService
             throw ValidationException::withMessages(['location_id' => "Choose another location {$record->staff->name} works at."]);
         }
 
+        if ($problem = $this->payService->finalisedProblem($to, $record->day)) {
+            throw ValidationException::withMessages(['location_id' => "{$to->name}: {$problem}"]);
+        }
+
         DB::transaction(function () use ($record, $from, $to, $reason) {
+            // The hours leave one location's week and join the other's.
+            $this->payService->clearOvertimeApproval($record);
             // Without a shift there is no planned start to be early for.
             $record->update(['location_id' => $to->id, 'shift_id' => null, 'counts_early_start' => null]);
             $record->setRelation('location', $to)->unsetRelation('shift');
@@ -128,7 +134,7 @@ class RecordService
 
     public function approve(AttendanceRecord $record): void
     {
-        if ($problem = $this->attendanceService->approvalProblem($record)) {
+        if ($problem = $this->attendanceService->approvalProblem($record) ?? $this->payService->finalisedProblem($record->location, $record->day)) {
             throw ValidationException::withMessages(['approve' => $problem]);
         }
 
@@ -163,6 +169,10 @@ class RecordService
     {
         if (! $record->approved_at) {
             throw ValidationException::withMessages(['reason' => 'This record isn’t approved.']);
+        }
+
+        if ($problem = $this->payService->finalisedProblem($record->location, $record->day)) {
+            throw ValidationException::withMessages(['reason' => $problem]);
         }
 
         $old = ['approved_at' => $record->getRawOriginal('approved_at')];
@@ -304,9 +314,13 @@ class RecordService
 
     private function refuseIfLocked(AttendanceRecord $record): void
     {
-        if ($record->approved_at || $record->rejected_at) {
-            $problem = $record->approved_at ? 'This record is approved. Reopen it first.' : 'This record was rejected. Add a new one instead.';
+        $problem = match (true) {
+            $record->rejected_at !== null => 'This record was rejected. Add a new one instead.',
+            $record->approved_at !== null => 'This record is approved. Reopen it first.',
+            default => $this->payService->finalisedProblem($record->location, $record->day),
+        };
 
+        if ($problem) {
             throw ValidationException::withMessages(['clocked_in' => $problem, 'time' => $problem, 'request' => $problem]);
         }
     }

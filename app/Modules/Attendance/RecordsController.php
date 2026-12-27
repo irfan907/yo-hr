@@ -7,6 +7,7 @@ use App\Models\AttendanceRecord;
 use App\Models\Location;
 use App\Models\Shift;
 use App\Models\Staff;
+use App\Modules\Pay\PayService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,10 +22,12 @@ class RecordsController extends Controller
 {
     public function __construct(private AttendanceService $attendanceService, private RecordService $recordService) {}
 
-    public function show(Location $location, AttendanceRecord $record): Response
+    public function show(Location $location, AttendanceRecord $record, PayService $payService): Response
     {
         return Inertia::render('attendance/record', [
             ...$this->attendanceService->details($record),
+            // Why it is locked, or null.
+            'finalisedProblem' => $payService->finalisedProblem($location, $record->day),
             // Where it can be moved, if it was recorded at the wrong one.
             'otherLocations' => $record->staff->locations->where('is_active', true)->whereNotIn('id', [$location->id])->values()->map->only(['id', 'name']),
         ]);
