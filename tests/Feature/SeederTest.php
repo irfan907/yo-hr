@@ -49,7 +49,7 @@ it('adds test data for every part of the system, whatever the day', function (st
         ->and(AttendanceRecord::query()->where('is_open', true)->count())->toBeGreaterThan(0)
         ->and(Shift::query()->whereNull('published_at')->count())->toBeGreaterThan(0);
 
-    actingAs(User::query()->sole());
+    actingAs(User::query()->where('is_owner', true)->sole());
 
     foreach (['home', 'locations.index', 'staff.index', 'staff.create'] as $page) {
         $this->get(route($page))->assertOk();
@@ -71,7 +71,7 @@ it('keeps what is already there and adds the test data only once', function () {
     artisan('db:seed', ['class' => 'DemoSeeder'])->expectsOutputToContain('already here')->assertSuccessful();
 
     expect([Staff::query()->count(), Shift::query()->count(), Location::query()->count()])->toBe($counts)
-        ->and(User::query()->sole()->is($owner))->toBeTrue()
+        ->and(User::query()->where('is_owner', true)->sole()->is($owner))->toBeTrue()
         ->and($location->fresh()?->name)->toBe('Mine');
 });
 

@@ -49,11 +49,11 @@ test('no record in a finalised period can be changed, approved or moved away', f
     $record = lockedRecord();
     $before = $record->fresh()->getAttributes();
 
-    $this->put(route($route, $record), $input)->assertSessionHasErrors([$field => LOCKED]);
+    $this->put(route($route, $record), [...$input, 'location_id' => $this->station->id])->assertSessionHasErrors([$field => LOCKED]);
     expect($record->fresh()->getAttributes())->toBe($before);
 })->with([
     'correct' => ['records.update', TIMES, 'clocked_in'],
-    'move away' => ['records.move', ['location_id' => 0, 'reason' => 'Wrong place'], 'request'],
+    'move away' => ['records.move', ['reason' => 'Wrong place'], 'request'],
 ]);
 
 test('an early start can’t be answered, nor the record approved, in a finalised period', function () {

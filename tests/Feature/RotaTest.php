@@ -13,7 +13,8 @@ use Inertia\Testing\AssertableInertia as Assert;
 
 beforeEach(function () {
     $this->travelTo('2026-12-28 09:00');
-    $this->actingAs(User::factory()->create());
+    $this->owner = User::factory()->create();
+    $this->actingAs($this->owner);
 });
 
 function shiftInput(Staff $staff, array $changes = []): array
@@ -255,7 +256,7 @@ test('staff see a shift only after its week is published for its location', func
         ->and(collect($week['days'])->pluck('shifts')->flatten(1))->toBeEmpty()
         ->and(collect($week['days'])->where('is_off', true))->toBeEmpty();
 
-    $this->post(route('rota.publish', $highStreet), ['week' => '2026-12-28'])->assertSessionHasNoErrors();
+    $this->actingAs($this->owner)->post(route('rota.publish', $highStreet), ['week' => '2026-12-28'])->assertSessionHasNoErrors();
 
     $weeks = $calendar($sam);
     expect($weeks)->toHaveCount(4)
@@ -284,7 +285,7 @@ test('changes to a published week are visible straight away', function () {
     $this->actingAs($staff, 'staff')->getJson('/api/rota')->assertJsonPath('weeks.0.days.1.shifts.0.start', '10:00');
 
     // The next week isn't published, so moving the shift there hides it.
-    $this->put(route('shifts.update', $shift), shiftInput($staff, ['day' => '2027-01-05']));
+    $this->actingAs($this->owner)->put(route('shifts.update', $shift), shiftInput($staff, ['day' => '2027-01-05']));
     expect($shift->refresh()->published_at)->toBeNull();
 });
 
